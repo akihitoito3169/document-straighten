@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>書類まっすぐ補正</title>
+<style>
+:root{color-scheme:light;--bg:#f3f5f9;--card:#fbfcfe;--tx:#1b2330;--mu:#5d6979;--pr:#0b63e5;--soft:#e3edfd;--bd:#d9dfe9;--pv:#e8ecf3}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:20px;text-align:center;margin:8px 0 16px}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:15px;font-size:17px;font-weight:700;background:var(--pr);color:#fff;margin:10px 0;cursor:pointer;text-align:center}
+.btn.sub{background:var(--soft);color:var(--pr)}
+.row{display:flex;gap:8px}.row .btn{margin:10px 0}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 14px;margin:10px 0}
+.mu{color:var(--mu);font-size:13px}
+canvas{display:block;width:100%;border-radius:10px;background:var(--pv)}
+#adjc{touch-action:none}
+.opt{display:flex;align-items:center;gap:10px;padding:8px 0}
+.sl{display:flex;align-items:center;gap:8px;padding:4px 0}.sl span:first-child{width:92px}.sl input{flex:1}.sl b{width:40px;text-align:right;font-weight:400}
+#stat{text-align:center;min-height:20px}
+body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1{display:none}
+.full:not([hidden]){display:flex;flex-direction:column;gap:8px;height:calc(100vh - 32px);height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+.full .stage{flex:1 1 0;min-height:0;background:var(--pv);border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.full .stage canvas{border-radius:0}
+#res .stage canvas{width:100%;height:100%;object-fit:contain}
+#camv .stage{background:#000}
+.full .btn{margin:0;padding:12px;font-size:16px}
+.full .row{flex:0 0 auto;gap:8px}.full .row .btn{margin:0;flex:1}
+.full .mu{flex:0 0 auto}
+.full .card{margin:0;padding:8px 12px;flex:0 0 auto}
+.full .sl{padding:1px 0}
+.seg{display:flex;gap:6px;flex:0 0 auto}
+.seg label{flex:1;position:relative}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg span{display:block;text-align:center;padding:9px 2px;border-radius:10px;background:var(--soft);color:var(--pr);font-weight:700;font-size:14px;border:2px solid transparent}
+.seg input:checked+span{background:#fff;border-color:var(--pr)}
+.btn{display:flex;align-items:center;justify-content:center;gap:6px}
+.btn .ic{width:1.15em;height:1.15em;flex:none}
+</style></head><body><main>
+<h1>書類まっすぐ補正</h1>
+
+<section id="home">
+ <div class="card" style="text-align:center">斜めに撮った書類を、本来の縦横比でまっすぐ・読みやすく補正します。</div>
+ <button class="btn" id="cam">📷 カメラで撮影</button><input type="file" accept="image/*" capture="environment" id="f1" hidden>
+ <label class="btn sub">🖼 写真を選択<input type="file" accept="image/*" id="f2" hidden></label>
+ <div class="mu" id="stat">自動検出エンジンを読み込み中…</div>
+</section>
+
+<section id="camv" class="full" hidden>
+ <div class="stage"><video id="vid" playsinline muted autoplay style="width:100%;height:100%;object-fit:contain"></video></div>
+ <div class="mu" style="text-align:center">書類全体が画面に入るように撮影してください。</div>
+ <div class="row"><button class="btn sub" id="camx">キャンセル</button><button class="btn" id="shot">● 撮影</button></div>
+</section>
+
+<section id="adj" class="full" hidden>
+ <div class="stage"><canvas id="adjc"></canvas></div>
+ <div class="mu" style="text-align:center">丸い点をドラッグして、書類の四隅に合わせます。</div>
+ <div class="row"><button class="btn sub" id="back1"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>選び直す</button><button class="btn sub" id="reset">やり直し</button><button class="btn sub" id="auto">自動検出</button></div>
+ <button class="btn" id="go">補正する<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
+</section>
+
+<section id="res" class="full" hidden>
+ <div class="row"><button class="btn sub" id="tb">補正前</button><button class="btn" id="ta">補正後</button></div>
+ <div class="stage"><canvas id="orig" hidden></canvas><canvas id="out"></canvas></div>
+ <div class="mu">縦横比<span id="arinfo"></span></div>
+ <div class="seg">
+  <label><input type="radio" name="ar" value="auto" checked><span>自動</span></label>
+  <label><input type="radio" name="ar" value="a4v"><span>A4縦</span></label>
+  <label><input type="radio" name="ar" value="a4h"><span>A4横</span></label>
+  <label><input type="radio" name="ar" value="free"><span>平均</span></label>
+ </div>
+ <div class="card">
+  <div class="sl"><span>明るさ</span><input type="range" id="br" min="-100" max="100" value="5"><b id="brv"></b></div>
+  <div class="sl"><span>コントラスト</span><input type="range" id="co" min="-100" max="100" value="15"><b id="cov"></b></div>
+  <div class="sl"><span>シャープネス</span><input type="range" id="sh" min="0" max="100" value="25"><b id="shv"></b></div>
+ </div>
+ <div class="row"><button class="btn sub" id="back2"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>範囲に戻る</button><button class="btn" id="save">⬇ 保存する</button></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const scr={home:$('#home'),camv:$('#camv'),adj:$('#adj'),res:$('#res')};
+const show=n=>{for(const k in scr)scr[k].hidden=k!==n;document.body.dataset.s=n};
+let img=null,pts=[],base=null,scale=1,drag=-1,cvReady=false;
+const A4=Math.SQRT2;
+
+/* ---------- OpenCV.js の読み込み（自動検出用） ---------- */
+(function(){
+ const s=document.createElement('script');
+ s.src='https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.9.0-release.1/dist/opencv.js';
+ s.async=true;
+ s.onerror=()=>{clearInterval(t);$('#stat').textContent='自動検出エンジンを読み込めませんでした（手動調整は使えます）'};
+ document.head.appendChild(s);
+ let thenCalled=false;
+ const t=setInterval(()=>{
+  if(!window.cv)return;
+  if(cv.Mat){clearInterval(t);cvReady=true;$('#stat').textContent='自動検出：準備OK';return}
+  if(typeof cv.then==='function'&&!thenCalled){thenCalled=true;cv.then(m=>{if(m&&m.then)delete m.then;window.cv=m})}
+ },300);
+})();
+
+/* ---------- 画像の読み込み ---------- */
+function load(file){
+ if(!file)return;
+ const im=new Image();
+ im.onload=()=>{
+  const m=3000,k=Math.min(1,m/Math.max(im.width,im.height));
+  if(k<1){const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);img=c}else img=im;
+  const W=img.width,H=img.height,mx=W*.1,my=H*.1;
+  pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];
+  show('adj');layout();
+  if(cvReady)autoDetect(true);
+ };
+ im.src=URL.createObjectURL(file);
+}
+$('#f1').onchange=e=>load(e.target.files[0]);
+$('#f2').onchange=e=>load(e.target.files[0]);
+
+/* ---------- アプリ内カメラ（非対応時は端末のカメラ入力へ） ---------- */
+let stream=null;
+function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
+$('#cam').onclick=async()=>{
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('#f1').click();return}
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:4096},height:{ideal:2160}},audio:false});
+  $('#vid').srcObject=stream;show('camv');
+ }catch(e){$('#f1').click()}
+};
+$('#camx').onclick=()=>{stopCam();show('home')};
+$('#shot').onclick=()=>{
+ const v=$('#vid');if(!v.videoWidth)return;
+ const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
+ c.getContext('2d').drawImage(v,0,0);
+ stopCam();c.toBlob(b=>load(b),'image/jpeg',.95);
+};
+
+/* ---------- 範囲調整キャンバス ---------- */
+const ac=$('#adjc'),ax=ac.getContext('2d');
+function layout(){
+ const v=ac.parentElement,w=v.clientWidth||320,h=v.clientHeight||400;
+ const dpr=window.devicePixelRatio||1;
+ scale=Math.min(w/img.width,h/img.height);
+ const cw=img.width*scale,ch=img.height*scale;
+ ac.style.width=cw+'px';ac.style.height=ch+'px';
+ ac.width=Math.round(cw*dpr);ac.height=Math.round(ch*dpr);
+ draw();
+}
+function draw(){
+ const k=ac.width/img.width;
+ ax.setTransform(1,0,0,1,0,0);
+ ax.drawImage(img,0,0,ac.width,ac.height);
+ ax.beginPath();pts.forEach((p,i)=>i?ax.lineTo(p[0]*k,p[1]*k):ax.moveTo(p[0]*k,p[1]*k));ax.closePath();
+ ax.fillStyle='rgba(11,99,229,.15)';ax.fill();
+ ax.lineWidth=2.5*(window.devicePixelRatio||1);ax.strokeStyle='#0b63e5';ax.stroke();
+ pts.forEach(p=>{ax.beginPath();ax.arc(p[0]*k,p[1]*k,11*(window.devicePixelRatio||1),0,7);ax.fillStyle='#fff';ax.fill();ax.stroke()});
+ if(drag>=0){
+  const d=window.devicePixelRatio||1,R=60*d,z=3,p=pts[drag];
+  const cx=(p[0]*k<ac.width/2)?ac.width-R-8*d:R+8*d,cy=R+8*d,sr=R/(k*z);
+  ax.save();ax.beginPath();ax.arc(cx,cy,R,0,7);ax.clip();
+  ax.fillStyle='#000';ax.fillRect(cx-R,cy-R,R*2,R*2);
+  ax.drawImage(img,p[0]-sr,p[1]-sr,sr*2,sr*2,cx-R,cy-R,R*2,R*2);
+  ax.restore();
+  ax.lineWidth=2*d;ax.strokeStyle='#fff';ax.beginPath();ax.arc(cx,cy,R,0,7);ax.stroke();
+  ax.lineWidth=1.5*d;ax.strokeStyle='#0b63e5';ax.beginPath();
+  ax.moveTo(cx-R/2,cy);ax.lineTo(cx+R/2,cy);ax.moveTo(cx,cy-R/2);ax.lineTo(cx,cy+R/2);ax.stroke();
+ }
+}
+window.addEventListener('resize',()=>{if(!scr.adj.hidden)layout()});
+function evpt(e){const r=ac.getBoundingClientRect();return[(e.clientX-r.left)/scale,(e.clientY-r.top)/scale]}
+ac.onpointerdown=e=>{
+ const q=evpt(e);let bi=-1,bd=40/scale;
+ pts.forEach((p,i)=>{const d=Math.hypot(p[0]-q[0],p[1]-q[1]);if(d<bd){bd=d;bi=i}});
+ drag=bi;if(bi>=0){ac.setPointerCapture(e.pointerId);draw()}
+};
+ac.onpointermove=e=>{
+ if(drag<0)return;const q=evpt(e);
+ pts[drag]=[Math.max(0,Math.min(img.width,q[0])),Math.max(0,Math.min(img.height,q[1]))];draw();
+};
+ac.onpointerup=ac.onpointercancel=()=>{drag=-1;draw()};
+$('#reset').onclick=()=>{const W=img.width,H=img.height,mx=W*.1,my=H*.1;pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];draw()};
+$('#auto').onclick=()=>autoDetect(false);
+$('#back1').onclick=()=>{show('home')};
+$('#back2').onclick=()=>{show('adj');layout()};
+
+/* ---------- 四隅の自動検出（OpenCV.js） ---------- */
+function order(p){
+ const s=p.map(a=>a[0]+a[1]),d=p.map(a=>a[1]-a[0]);
+ return[p[s.indexOf(Math.min(...s))],p[d.indexOf(Math.min(...d))],p[s.indexOf(Math.max(...s))],p[d.indexOf(Math.max(...d))]];
+}
+/* 四角形の採点：辺に沿ったエッジの有無・内外の明暗差・角度の直角さ・大きさ */
+function polyArea(q){let a=0;for(let i=0;i<4;i++){const p=q[i],r=q[(i+1)%4];a+=p[0]*r[1]-r[0]*p[1]}return Math.abs(a)/2}
+function scoreQuad(q,W,H,edt,gd){
+ const ar=polyArea(q)/(W*H);
+ if(ar<.08||ar>.97)return -1;
+ let dev=0;
+ for(let i=0;i<4;i++){
+  const p=q[(i+3)%4],c=q[i],n=q[(i+1)%4],v1=[p[0]-c[0],p[1]-c[1]],v2=[n[0]-c[0],n[1]-c[1]];
+  const l=Math.hypot(v1[0],v1[1])*Math.hypot(v2[0],v2[1]);if(l<1)return -1;
+  const ang=Math.acos(Math.max(-1,Math.min(1,(v1[0]*v2[0]+v1[1]*v2[1])/l)))*180/Math.PI;
+  if(ang<55||ang>125)return -1;dev+=Math.abs(ang-90);
+ }
+ const angS=Math.max(0,1-dev/4/40);
+ const sup=[];let dsum=0,dn=0;
+ for(let i=0;i<4;i++){
+  const a0=q[i],b0=q[(i+1)%4],dx=b0[0]-a0[0],dy=b0[1]-a0[1],len=Math.hypot(dx,dy);
+  if(len<Math.min(W,H)*.1)return -1;
+  const nx=-dy/len,ny=dx/len;let hit=0,tot=0;
+  for(let j=0;j<30;j++){
+   const t=.06+.88*j/29,x=a0[0]+dx*t,y=a0[1]+dy*t,xi=Math.round(x),yi=Math.round(y);
+   if(xi>=0&&yi>=0&&xi<W&&yi<H){tot++;if(edt[yi*W+xi])hit++}
+   const xa=Math.round(x+nx*6),ya=Math.round(y+ny*6),xo=Math.round(x-nx*6),yo=Math.round(y-ny*6);
+   if(xa>=0&&ya>=0&&xa<W&&ya<H&&xo>=0&&yo>=0&&xo<W&&yo<H){dsum+=gd[ya*W+xa]-gd[yo*W+xo];dn++}
+  }
+  sup.push(tot?hit/tot:0);
+ }
+ const sm=(sup[0]+sup[1]+sup[2]+sup[3])/4,smin=Math.min(...sup);
+ const con=dn?Math.min(1,Math.abs(dsum/dn)/35):0;
+ return(.4*sm+.2*smin+.25*con+.15*angS)*(.5+.5*Math.sqrt(ar));
+}
+/* マスク画像から四角形候補を集める */
+function quadsFrom(mask,W,H,out){
+ const cs=new cv.MatVector(),h=new cv.Mat(),L=[];
+ cv.findContours(mask,cs,h,cv.RETR_LIST,cv.CHAIN_APPROX_SIMPLE);
+ for(let i=0;i<cs.size();i++){const cn=cs.get(i),a=cv.contourArea(cn);if(a>W*H*.08&&a<W*H*.97)L.push([a,cn]);else cn.delete()}
+ L.sort((x,y)=>y[0]-x[0]);
+ L.slice(0,6).forEach(([a,cn])=>{
+  const hull=new cv.Mat();cv.convexHull(cn,hull);
+  const per=cv.arcLength(hull,true);let found=false;
+  for(const e of[.015,.02,.03,.045,.06]){
+   const ap=new cv.Mat();cv.approxPolyDP(hull,ap,e*per,true);
+   if(ap.rows===4){const d=ap.data32S;out.push(order([[d[0],d[1]],[d[2],d[3]],[d[4],d[5]],[d[6],d[7]]]));found=true}
+   ap.delete();if(found)break;
+  }
+  if(!found){try{const b=cv.RotatedRect.points(cv.minAreaRect(hull));out.push(order(b.map(p=>[p.x,p.y])))}catch(e){}}
+  hull.delete();
+ });
+ L.forEach(([a,cn])=>cn.delete());cs.delete();h.delete();
+}
+function autoDetect(quiet){
+ if(!cvReady){if(!quiet)alert('自動検出エンジンがまだ読み込まれていません。手動で四隅を合わせてください。');return}
+ const sc=Math.min(1,800/Math.max(img.width,img.height));
+ const c=document.createElement('canvas');c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);
+ c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+ const src=cv.imread(c),g=new cv.Mat(),del=[src,g];
+ let best=null,bs=.2;
+ try{
+  const W=c.width,H=c.height;
+  cv.cvtColor(src,g,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(g,g,new cv.Size(7,7),0);
+  const md=cv.mean(g)[0],lo=Math.min(60,Math.max(20,.33*md));
+  const k3=cv.Mat.ones(3,3,cv.CV_8U),k5=cv.Mat.ones(5,5,cv.CV_8U);del.push(k3,k5);
+  const masks=[];
+  for(const[l,hh]of[[lo,lo*2.5],[20,50],[60,150]]){
+   const e=new cv.Mat();cv.Canny(g,e,l,hh);cv.dilate(e,e,k3);
+   if(l===lo)cv.morphologyEx(e,e,cv.MORPH_CLOSE,k5);
+   del.push(e);masks.push(e);
+  }
+  const ed=new cv.Mat();cv.Canny(g,ed,lo,lo*2.5);cv.dilate(ed,ed,k5);del.push(ed);
+  const t=new cv.Mat(),ti=new cv.Mat();
+  cv.threshold(g,t,0,255,cv.THRESH_BINARY+cv.THRESH_OTSU);
+  cv.morphologyEx(t,t,cv.MORPH_CLOSE,k5);cv.morphologyEx(t,t,cv.MORPH_OPEN,k5);
+  cv.bitwise_not(t,ti);del.push(t,ti);masks.push(t,ti);
+  const cands=[];
+  masks.forEach(m=>quadsFrom(m,W,H,cands));
+  const gd=g.data,edt=ed.data;
+  for(const q of cands){const s=scoreQuad(q,W,H,edt,gd);if(s>bs){bs=s;best=q}}
+ }catch(err){console.error(err)}
+ del.forEach(m=>{try{m.delete()}catch(e){}});
+ if(best){pts=best.map(p=>[p[0]/sc,p[1]/sc]);draw()}
+ else if(!quiet)alert('書類の四隅を検出できませんでした。手動で調整してください。');
+}
+
+/* ---------- 縦横比の推定（Zhang & He 法） ---------- */
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function estRatio(p,W,H){
+ const u0=W/2,v0=H/2,m1=[...p[0],1],m2=[...p[1],1],m4=[...p[2],1],m3=[...p[3],1];
+ const k2=dot(cross(m1,m4),m3)/dot(cross(m2,m4),m3),k3=dot(cross(m1,m4),m2)/dot(cross(m3,m4),m2);
+ const n2=m2.map((v,i)=>k2*v-m1[i]),n3=m3.map((v,i)=>k3*v-m1[i]);
+ const f2=-((n2[0]*n3[0]-(n2[0]*n3[2]+n2[2]*n3[0])*u0+n2[2]*n3[2]*u0*u0)+(n2[1]*n3[1]-(n2[1]*n3[2]+n2[2]*n3[1])*v0+n2[2]*n3[2]*v0*v0))/(n2[2]*n3[2]);
+ if(!(f2>0)||!isFinite(f2))return null;
+ const f=Math.sqrt(f2),inv=n=>[(n[0]-u0*n[2])/f,(n[1]-v0*n[2])/f,n[2]];
+ const a=inv(n2),b=inv(n3),r=Math.sqrt(dot(a,a)/dot(b,b));
+ return(isFinite(r)&&r>.2&&r<5)?r:null;
+}
+const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+
+/* ---------- 透視変換（自前実装） ---------- */
+function homog(d,s){
+ const A=[];
+ for(let i=0;i<4;i++){const[x,y]=d[i],[u,v]=s[i];
+  A.push([x,y,1,0,0,0,-u*x,-u*y,u]);A.push([0,0,0,x,y,1,-v*x,-v*y,v])}
+ for(let i=0;i<8;i++){
+  let p=i;for(let r=i+1;r<8;r++)if(Math.abs(A[r][i])>Math.abs(A[p][i]))p=r;
+  [A[i],A[p]]=[A[p],A[i]];
+  for(let r=0;r<8;r++){if(r===i)continue;const f=A[r][i]/A[i][i];for(let c=i;c<9;c++)A[r][c]-=f*A[i][c]}
+ }
+ return A.map((r,i)=>r[8]/r[i]);
+}
+function warp(w,h){
+ const sc=document.createElement('canvas');sc.width=img.width;sc.height=img.height;
+ const sx=sc.getContext('2d');sx.drawImage(img,0,0);
+ const S=sx.getImageData(0,0,img.width,img.height).data,W=img.width,Hh=img.height;
+ const H=homog([[0,0],[w,0],[w,h],[0,h]],pts),out=new ImageData(w,h),o=out.data;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const z=H[6]*x+H[7]*y+1,u=(H[0]*x+H[1]*y+H[2])/z,v=(H[3]*x+H[4]*y+H[5])/z;
+  let x0=Math.floor(u),y0=Math.floor(v);const fx=u-x0,fy=v-y0;
+  const xa=Math.min(W-1,Math.max(0,x0)),xb=Math.min(W-1,Math.max(0,x0+1)),ya=Math.min(Hh-1,Math.max(0,y0)),yb=Math.min(Hh-1,Math.max(0,y0+1));
+  const i00=(ya*W+xa)*4,i10=(ya*W+xb)*4,i01=(yb*W+xa)*4,i11=(yb*W+xb)*4,j=(y*w+x)*4;
+  for(let c=0;c<3;c++)o[j+c]=(S[i00+c]*(1-fx)+S[i10+c]*fx)*(1-fy)+(S[i01+c]*(1-fx)+S[i11+c]*fx)*fy;
+  o[j+3]=255;
+ }
+ return out;
+}
+
+/* ---------- 補正の実行 ---------- */
+function compute(){
+ const top=dist(pts[0],pts[1]),bot=dist(pts[3],pts[2]),lf=dist(pts[0],pts[3]),rt=dist(pts[1],pts[2]);
+ const W0=(top+bot)/2,H0=(lf+rt)/2,mode=document.querySelector('input[name=ar]:checked').value;
+ let r=W0/H0,info='';
+ const est=estRatio(pts,img.width,img.height);
+ if(mode==='auto'){
+  if(est){r=est;for(const a of[A4,1/A4])if(Math.abs(r/a-1)<.05){r=a;info=' A4相当'}
+   info=`　1:${(1/r).toFixed(2)}${info}`}
+  else info='　推定不可→平均'}
+ else if(mode==='a4v')r=1/A4;else if(mode==='a4h')r=A4;
+ $('#arinfo').textContent=mode==='auto'?info:'';
+ const area=W0*H0;let h=Math.sqrt(area/r),w=h*r;
+ const k=Math.min(1,2200/Math.max(w,h));
+ w=Math.max(50,Math.round(w*k));h=Math.max(50,Math.round(h*k));
+ base=warp(w,h);render();
+}
+function render(){
+ if(!base)return;
+ const w=base.width,h=base.height,b=+$('#br').value/100,c=+$('#co').value/100,s=+$('#sh').value/100;
+ $('#brv').textContent=b.toFixed(2);$('#cov').textContent=c.toFixed(2);$('#shv').textContent=s.toFixed(2);
+ const lut=new Uint8ClampedArray(256);
+ for(let i=0;i<256;i++)lut[i]=(i-128)*(1+c)+128+b*128;
+ const src=base.data,tmp=new Uint8ClampedArray(src.length);
+ for(let i=0;i<src.length;i+=4){tmp[i]=lut[src[i]];tmp[i+1]=lut[src[i+1]];tmp[i+2]=lut[src[i+2]];tmp[i+3]=255}
+ const out=new ImageData(w,h),o=out.data;
+ if(s>0){
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=(y*w+x)*4,l=x>0?i-4:i,r=x<w-1?i+4:i,u=y>0?i-w*4:i,d=y<h-1?i+w*4:i;
+   for(let k=0;k<3;k++)o[i+k]=tmp[i+k]+s*(4*tmp[i+k]-tmp[l+k]-tmp[r+k]-tmp[u+k]-tmp[d+k]);
+   o[i+3]=255}
+ }else o.set(tmp);
+ const cv2=$('#out');cv2.width=w;cv2.height=h;cv2.getContext('2d').putImageData(out,0,0);
+}
+let raf=0;
+['br','co','sh'].forEach(id=>$('#'+id).oninput=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(render)});
+document.querySelectorAll('input[name=ar]').forEach(r=>r.onchange=compute);
+function tab(after){
+ $('#out').hidden=!after;$('#orig').hidden=after;
+ $('#ta').className='btn'+(after?'':' sub');$('#tb').className='btn'+(after?' sub':'');
+ if(!after){
+  const o=$('#orig'),k=Math.min(1,1200/Math.max(img.width,img.height));
+  o.width=Math.round(img.width*k);o.height=Math.round(img.height*k);
+  const x=o.getContext('2d');x.drawImage(img,0,0,o.width,o.height);
+  x.beginPath();pts.forEach((p,i)=>i?x.lineTo(p[0]*k,p[1]*k):x.moveTo(p[0]*k,p[1]*k));
+  x.closePath();x.lineWidth=3;x.strokeStyle='#0b63e5';x.stroke();
+ }
+}
+$('#ta').onclick=()=>tab(true);$('#tb').onclick=()=>tab(false);
+$('#go').onclick=()=>{show('res');tab(true);setTimeout(compute,30)};
+
+/* ---------- 保存 ---------- */
+$('#save').onclick=async()=>{
+ const b=await new Promise(r=>$('#out').toBlob(r,'image/jpeg',.92));
+ const f=new File([b],'書類補正.jpg',{type:'image/jpeg'});
+ if(navigator.canShare&&navigator.canShare({files:[f]})){
+  try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}
+ }
+ const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=f.name;a.click();
+};
+</script></body></html>
