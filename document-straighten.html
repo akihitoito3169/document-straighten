@@ -45,6 +45,7 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1{display:none}
 .ptabs button.on{color:var(--pr);border-bottom-color:var(--pr)}
 .panel{flex:0 0 auto;min-height:132px}
 .pn{display:flex;flex-direction:column;gap:8px}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom));background:#1b2330;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:9;max-width:90%;text-align:center}
 </style></head><body><main>
 <h1>書類まっすぐ補正</h1>
 
@@ -102,9 +103,10 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1{display:none}
    </div>
   </div>
  </div>
- <div class="row"><button class="btn sub" id="back2"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>範囲に戻る</button><button class="btn" id="save">⬇ 保存する</button></div>
+ <div class="row"><button class="btn sub" id="back2"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>戻る</button><button class="btn sub" id="save"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>保存</button><button class="btn" id="share"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7M12 15V4M8 8l4-4 4 4"/></svg>共有</button></div>
 </section>
 </main>
+<div id="toast" hidden></div>
 <script>
 const $=s=>document.querySelector(s);
 const scr={home:$('#home'),camv:$('#camv'),adj:$('#adj'),res:$('#res')};
@@ -446,19 +448,28 @@ function panel(n){
 document.querySelectorAll('#ptabs button').forEach(b=>b.onclick=()=>panel(b.dataset.p));
 document.querySelectorAll('input[name=cm]').forEach(r=>r.onchange=render);
 $('#bw').oninput=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(render)};
-function updFmt(){$('#save').textContent=document.querySelector('input[name=fmt]:checked').value==='pdf'?'⬇ PDFで保存':'⬇ 画像で保存'}
-document.querySelectorAll('input[name=fmt]').forEach(r=>r.onchange=updFmt);updFmt();
 
 /* ---------- 保存 ---------- */
-$('#save').onclick=async()=>{
+async function makeFile(){
  const pdf=document.querySelector('input[name=fmt]:checked').value==='pdf';
  const cvs=$('#out'),jb=await new Promise(r=>cvs.toBlob(r,'image/jpeg',.92));
- let blob=jb,name='書類補正.jpg',type='image/jpeg';
- if(pdf){blob=makePdf(new Uint8Array(await jb.arrayBuffer()),cvs.width,cvs.height);name='書類補正.pdf';type='application/pdf'}
- const f=new File([blob],name,{type});
+ const d=new Date(),z=n=>String(n).padStart(2,'0');
+ const stamp=`${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+ let blob=jb,name=`書類補正_${stamp}.jpg`,type='image/jpeg';
+ if(pdf){blob=makePdf(new Uint8Array(await jb.arrayBuffer()),cvs.width,cvs.height);name=`書類補正_${stamp}.pdf`;type='application/pdf'}
+ return new File([blob],name,{type});
+}
+let tt=0;
+function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{t.hidden=true},2600)}
+$('#save').onclick=async()=>{
+ const f=await makeFile(),u=URL.createObjectURL(f),a=document.createElement('a');
+ a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(u),10000);toast('保存しました：'+f.name);
+};
+$('#share').onclick=async()=>{
+ const f=await makeFile();
  if(navigator.canShare&&navigator.canShare({files:[f]})){
-  try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}
- }
- const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  try{await navigator.share({files:[f]})}catch(e){if(e.name!=='AbortError')toast('共有できませんでした')}
+ }else toast('この環境では共有できません。保存してから送ってください');
 };
 </script></body></html>
