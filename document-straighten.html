@@ -22,7 +22,7 @@ canvas{display:block;width:100%;border-radius:10px;background:var(--pv)}
 .opt{display:flex;align-items:center;gap:10px;padding:8px 0}
 .sl{display:flex;align-items:center;gap:8px;padding:4px 0}.sl span:first-child{width:92px}.sl input{flex:1}.sl b{width:40px;text-align:right;font-weight:400}
 #stat{text-align:center;min-height:20px}
-body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1{display:none}
+body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1{display:none}
 .full:not([hidden]){display:flex;flex-direction:column;gap:8px;height:calc(100vh - 32px);height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
 .full .stage{flex:1 1 0;min-height:0;background:var(--pv);border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center}
 .full .stage canvas{border-radius:0}
@@ -46,6 +46,8 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1{display:none}
 .panel{flex:0 0 auto;min-height:132px}
 .pn{display:flex;flex-direction:column;gap:8px}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom));background:#1b2330;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:9;max-width:90%;text-align:center}
+#otext{flex:1 1 0;min-height:0;width:100%;resize:none;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:16px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;padding:10px}
+#ocr .row .btn{padding:12px 4px;font-size:15px}
 </style></head><body><main>
 <h1>書類まっすぐ補正</h1>
 
@@ -72,7 +74,7 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1{display:none}
 <section id="res" class="full" hidden>
  <div class="row"><button class="btn sub" id="tb">補正前</button><button class="btn" id="ta">補正後</button></div>
  <div class="stage"><canvas id="orig" hidden></canvas><canvas id="out"></canvas></div>
- <div class="ptabs" id="ptabs"><button data-p="ar" class="on">縦横比</button><button data-p="ql">画質</button><button data-p="ou">出力</button></div>
+ <div class="ptabs" id="ptabs"><button data-p="ar" class="on">縦横比</button><button data-p="ql">画質</button><button data-p="ou">出力</button><button data-p="tx">文字</button></div>
  <div class="panel">
   <div class="pn" data-p="ar">
    <div class="mu">縦横比<span id="arinfo"></span></div>
@@ -102,14 +104,25 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1{display:none}
     <label><input type="radio" name="fmt" value="pdf"><span>PDF</span></label>
    </div>
   </div>
+  <div class="pn" data-p="tx" hidden>
+   <div class="mu">補正した画像から文字を読み取ります。白黒にすると読み取りやすくなります。初回のみ日本語データ（十数MB）をダウンロードします。</div>
+   <button class="btn" id="ocrgo">文字を抽出する</button>
+  </div>
  </div>
  <div class="row"><button class="btn sub" id="back2"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>戻る</button><button class="btn sub" id="save"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>保存</button><button class="btn" id="share"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7M12 15V4M8 8l4-4 4 4"/></svg>共有</button></div>
+</section>
+
+<section id="ocr" class="full" hidden>
+ <div class="mu" id="ostat"></div>
+ <progress id="opg" max="1" value="0" hidden style="width:100%"></progress>
+ <textarea id="otext" placeholder="ここに読み取った文字が出ます"></textarea>
+ <div class="row"><button class="btn sub" id="ob">戻る</button><button class="btn sub" id="ocp">コピー</button><button class="btn sub" id="osv">保存</button><button class="btn" id="osh">共有</button></div>
 </section>
 </main>
 <div id="toast" hidden></div>
 <script>
 const $=s=>document.querySelector(s);
-const scr={home:$('#home'),camv:$('#camv'),adj:$('#adj'),res:$('#res')};
+const scr={home:$('#home'),camv:$('#camv'),adj:$('#adj'),res:$('#res'),ocr:$('#ocr')};
 const show=n=>{for(const k in scr)scr[k].hidden=k!==n;document.body.dataset.s=n};
 let img=null,pts=[],base=null,scale=1,drag=-1,cvReady=false;
 const A4=Math.SQRT2;
@@ -471,5 +484,59 @@ $('#share').onclick=async()=>{
  if(navigator.canShare&&navigator.canShare({files:[f]})){
   try{await navigator.share({files:[f]})}catch(e){if(e.name!=='AbortError')toast('共有できませんでした')}
  }else toast('この環境では共有できません。保存してから送ってください');
+};
+
+/* ---------- 文字抽出（OCR：Tesseract.js） ---------- */
+const TESS_URL='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+let tw=null,ocrBusy=false;
+function loadTess(){
+ if(window.Tesseract)return Promise.resolve();
+ return new Promise((res,rej)=>{const s=document.createElement('script');s.src=TESS_URL;s.onload=res;s.onerror=()=>rej(new Error('load'));document.head.appendChild(s)});
+}
+/* 日本語OCRが入れがちな文字間の空白を取り除く */
+function cleanOcr(t){
+ const cj='[\\u3000-\\u30ff\\u3400-\\u9fff\\uff00-\\uffef]';
+ return t.replace(new RegExp('('+cj+')[ \\t]+(?=\\S)','g'),'$1').replace(new RegExp('(?<=\\S)[ \\t]+(?='+cj+')','g'),'').replace(/\n{3,}/g,'\n\n').trim();
+}
+async function runOcr(){
+ if(ocrBusy)return;ocrBusy=true;
+ const ta=$('#otext'),st=$('#ostat'),pg=$('#opg');
+ ta.value='';ta.disabled=true;pg.hidden=false;pg.value=0;
+ const names={'loading tesseract core':'エンジンを読み込み中','initializing tesseract':'エンジンを準備中','loading language traineddata':'日本語データを読み込み中','initializing api':'準備中','recognizing text':'文字を認識中'};
+ try{
+  st.textContent='文字認識エンジンを読み込み中…';
+  await loadTess();
+  if(!tw)tw=await Tesseract.createWorker('jpn',1,{logger:m=>{
+   st.textContent=(names[m.status]||'処理中')+(typeof m.progress==='number'?' '+Math.round(m.progress*100)+'%':'');
+   if(typeof m.progress==='number')pg.value=m.progress;
+  }});
+  const {data}=await tw.recognize($('#out'));
+  ta.value=cleanOcr(data.text||'');
+  st.textContent=ta.value?'読み取りました。間違いは直接直せます。':'文字を読み取れませんでした。白黒にして、もう一度試してください。';
+ }catch(e){
+  console.error(e);tw=null;
+  st.textContent='失敗しました。通信状況を確認して、もう一度試してください。';
+ }
+ ta.disabled=false;pg.hidden=true;ocrBusy=false;
+}
+$('#ocrgo').onclick=()=>{show('ocr');runOcr()};
+$('#ob').onclick=()=>show('res');
+$('#ocp').onclick=async()=>{
+ const t=$('#otext').value;if(!t)return;
+ try{await navigator.clipboard.writeText(t)}catch(e){const a=$('#otext');a.select();document.execCommand('copy')}
+ toast('コピーしました');
+};
+$('#osv').onclick=()=>{
+ const t=$('#otext').value;if(!t){toast('保存する文字がありません');return}
+ const d=new Date(),z=n=>String(n).padStart(2,'0');
+ const name=`書類テキスト_${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.txt`;
+ const u=URL.createObjectURL(new Blob(['\uFEFF'+t],{type:'text/plain;charset=utf-8'})),a=document.createElement('a');
+ a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(u),10000);toast('保存しました：'+name);
+};
+$('#osh').onclick=async()=>{
+ const t=$('#otext').value;if(!t)return;
+ if(navigator.share){try{await navigator.share({text:t})}catch(e){if(e.name!=='AbortError')toast('共有できませんでした')}}
+ else toast('この環境では共有できません。コピーして貼り付けてください');
 };
 </script></body></html>
