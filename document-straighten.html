@@ -6,6 +6,8 @@
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#0b63e5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="書類補正">
 <style>
 :root{color-scheme:light;--bg:#f3f5f9;--card:#fbfcfe;--tx:#1b2330;--mu:#5d6979;--pr:#0b63e5;--soft:#e3edfd;--bd:#d9dfe9;--pv:#e8ecf3}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -59,6 +61,8 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
  <label class="btn" id="cam">📷 カメラで撮影<input type="file" accept="image/*" capture="environment" id="f1" hidden></label>
  <label class="btn sub">🖼 写真を選択<input type="file" accept="image/*" id="f2" hidden></label>
  <div id="camfail" class="card" hidden><div id="camfail-msg"></div><label class="btn sub" style="margin:8px 0 0">📷 端末のカメラアプリで撮影<input type="file" accept="image/*" capture="environment" id="f3" hidden></label></div>
+ <button class="btn sub" id="inst" hidden>📲 端末にアプリとして追加</button>
+ <div class="card" id="iosinst" hidden><b>iPhoneで端末に追加する</b><div class="mu" style="margin-top:4px">Safariでこのページを開き、画面下の共有ボタン（四角に↑）を押して「ホーム画面に追加」を選びます。追加すると、アイコンから開けて、ネットがなくても使えます。</div></div>
  <div class="mu" id="stat">自動検出エンジンを読み込み中…</div>
 </section>
 
@@ -502,6 +506,13 @@ const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='Mac
 /* LINE・Instagram・Facebookなどのアプリ内ブラウザ */
 const INAPP=/\b(Line|FBAN|FBAV|Instagram|MicroMessenger|Twitter)\b/i.test(navigator.userAgent);
 if(INAPP){const isLine=/\bLine\b/i.test(navigator.userAgent),ext=location.origin+location.pathname+'?openExternalBrowser=1';$('#stat').insertAdjacentHTML('beforebegin','<div class="card"><b>アプリ内ブラウザで開いています</b><div class="mu" style="margin-top:4px">LINEなどの中では、カメラや保存が使えないことがあります。'+(isLine?'下のボタンでChromeやSafariに開き直すのが確実です。':'メニューから「ブラウザで開く」を選び、ChromeやSafariで開き直すのが確実です。')+'</div>'+(isLine?'<a class="btn" style="text-decoration:none" href="'+ext+'">ブラウザで開き直す</a>':'')+'</div>')}
+/* 端末にアプリとして追加（PWA） */
+const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+let dip=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();dip=e;if(!standalone&&!INAPP)$('#inst').hidden=false});
+$('#inst').onclick=async()=>{if(!dip)return;dip.prompt();try{await dip.userChoice}catch(e){}dip=null;$('#inst').hidden=true};
+addEventListener('appinstalled',()=>{$('#inst').hidden=true;toast('端末に追加しました')});
+if(IOS&&!standalone&&!INAPP)$('#iosinst').hidden=false;
 let pf=null,pt=0,pseq=0;
 function prep(){pf=null;clearTimeout(pt);const n=++pseq;pt=setTimeout(async()=>{try{const f=await makeFile();if(n===pseq)pf=f}catch(e){}},350)}
 document.querySelectorAll('input[name=fmt]').forEach(r=>r.addEventListener('change',prep));
@@ -583,4 +594,7 @@ $('#osh').onclick=async()=>{
  if(navigator.share){try{await navigator.share({text:t})}catch(e){if(e.name!=='AbortError')toast('共有できませんでした')}}
  else toast('この環境では共有できません。コピーして貼り付けてください');
 };
+
+/* ---------- オフライン対応 ---------- */
+if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
