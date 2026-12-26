@@ -56,7 +56,7 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
 
 <section id="home">
  <div class="card" style="text-align:center">斜めに撮った書類を、本来の縦横比でまっすぐ・読みやすく補正します。</div>
- <button class="btn" id="cam">📷 カメラで撮影</button><input type="file" accept="image/*" capture="environment" id="f1" hidden>
+ <label class="btn" id="cam">📷 カメラで撮影<input type="file" accept="image/*" capture="environment" id="f1" hidden></label>
  <label class="btn sub">🖼 写真を選択<input type="file" accept="image/*" id="f2" hidden></label>
  <div id="camfail" class="card" hidden><div id="camfail-msg"></div><label class="btn sub" style="margin:8px 0 0">📷 端末のカメラアプリで撮影<input type="file" accept="image/*" capture="environment" id="f3" hidden></label></div>
  <div class="mu" id="stat">自動検出エンジンを読み込み中…</div>
@@ -169,10 +169,12 @@ $('#f2').onchange=pick;
 /* ---------- アプリ内カメラ（非対応時は端末のカメラ入力へ） ---------- */
 let stream=null;
 function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
-$('#cam').onclick=async()=>{
+$('#cam').onclick=async e=>{
  $('#camfail').hidden=true;
- /* iPhoneや非対応環境は、端末のカメラをそのまま呼び出す（ボタンを押した直後でないと動かないため、awaitの前に実行） */
- if(IOS||INAPP||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('#f1').click();return}
+ /* iPhone・LINE等のアプリ内ブラウザ・非対応環境は、labelの既定動作で端末のカメラ入力を直接開く。
+    隠しinputへのプログラム的click()はLINE内ブラウザで無反応になることがあるため使わない */
+ if(IOS||INAPP||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return;
+ e.preventDefault();
  try{
   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:4096},height:{ideal:2160}},audio:false});
   $('#vid').srcObject=stream;show('camv');
@@ -499,7 +501,7 @@ function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeou
 const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 /* LINE・Instagram・Facebookなどのアプリ内ブラウザ */
 const INAPP=/\b(Line|FBAN|FBAV|Instagram|MicroMessenger|Twitter)\b/i.test(navigator.userAgent);
-if(INAPP)$('#stat').insertAdjacentHTML('beforebegin','<div class="card"><b>アプリ内ブラウザで開いています</b><div class="mu" style="margin-top:4px">LINEなどの中では、カメラが使えないことがあります。カメラが開かないときは、画面のメニュー（︙や共有アイコン）から「ブラウザで開く」を選び、ChromeやSafariで開き直してください。</div></div>');
+if(INAPP){const ext=location.origin+location.pathname+'?openExternalBrowser=1';$('#stat').insertAdjacentHTML('beforebegin','<div class="card"><b>アプリ内ブラウザで開いています</b><div class="mu" style="margin-top:4px">LINEなどの中では、カメラや保存が使えないことがあります。下のボタンでChromeやSafariに開き直すのが確実です。</div><a class="btn" style="text-decoration:none" href="'+ext+'">ブラウザで開き直す</a></div>')}
 let pf=null,pt=0,pseq=0;
 function prep(){pf=null;clearTimeout(pt);const n=++pseq;pt=setTimeout(async()=>{try{const f=await makeFile();if(n===pseq)pf=f}catch(e){}},350)}
 document.querySelectorAll('input[name=fmt]').forEach(r=>r.addEventListener('change',prep));
@@ -525,7 +527,7 @@ function doSave(f){
 }
 $('#share').onclick=doShare;
 /* iPhoneは「画像を保存」を共有メニューから選ぶと写真に入る */
-$('#save').onclick=()=>{if(IOS){doShare();return}(pf?Promise.resolve(pf):makeFile()).then(doSave)};
+$('#save').onclick=()=>{if(IOS){doShare();return}if(INAPP){(pf?Promise.resolve(pf):makeFile()).then(f=>{if(f.type==='image/jpeg')showImg(f);else toast('PDFの保存は、ブラウザで開き直してから行ってください')});return}(pf?Promise.resolve(pf):makeFile()).then(doSave)};
 if(IOS)document.querySelector('.pn[data-p=ou]').insertAdjacentHTML('beforeend','<div class="mu">iPhone：「保存」を押し、メニューの「画像を保存」を選ぶと写真に入ります</div>');
 
 /* ---------- 文字抽出（OCR：Tesseract.js） ---------- */
