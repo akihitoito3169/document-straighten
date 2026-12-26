@@ -172,7 +172,7 @@ function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=nul
 $('#cam').onclick=async()=>{
  $('#camfail').hidden=true;
  /* iPhoneや非対応環境は、端末のカメラをそのまま呼び出す（ボタンを押した直後でないと動かないため、awaitの前に実行） */
- if(IOS||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('#f1').click();return}
+ if(IOS||INAPP||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('#f1').click();return}
  try{
   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:4096},height:{ideal:2160}},audio:false});
   $('#vid').srcObject=stream;show('camv');
@@ -497,6 +497,9 @@ let tt=0;
 function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{t.hidden=true},2600)}
 /* ---------- 保存・共有（iPhone対応：送信用ファイルを先に作っておく） ---------- */
 const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+/* LINE・Instagram・Facebookなどのアプリ内ブラウザ */
+const INAPP=/\b(Line|FBAN|FBAV|Instagram|MicroMessenger|Twitter)\b/i.test(navigator.userAgent);
+if(INAPP)$('#stat').insertAdjacentHTML('beforebegin','<div class="card"><b>アプリ内ブラウザで開いています</b><div class="mu" style="margin-top:4px">LINEなどの中では、カメラが使えないことがあります。カメラが開かないときは、画面のメニュー（︙や共有アイコン）から「ブラウザで開く」を選び、ChromeやSafariで開き直してください。</div></div>');
 let pf=null,pt=0,pseq=0;
 function prep(){pf=null;clearTimeout(pt);const n=++pseq;pt=setTimeout(async()=>{try{const f=await makeFile();if(n===pseq)pf=f}catch(e){}},350)}
 document.querySelectorAll('input[name=fmt]').forEach(r=>r.addEventListener('change',prep));
