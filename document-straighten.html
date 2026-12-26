@@ -48,6 +48,9 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom));background:#1b2330;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:9;max-width:90%;text-align:center}
 #otext{flex:1 1 0;min-height:0;width:100%;resize:none;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:16px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;padding:10px}
 #ocr .row .btn{padding:12px 4px;font-size:15px}
+.ov{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column;gap:10px;padding:16px;align-items:center}
+.ov img{flex:1;min-height:0;max-width:100%;object-fit:contain;-webkit-touch-callout:default}
+.ov .btn{width:100%;margin:0}
 </style></head><body><main>
 <h1>書類まっすぐ補正</h1>
 
@@ -396,6 +399,7 @@ function render(){
   else bwConv(gr,w,h,o);
  }
  const cv2=$('#out');cv2.width=w;cv2.height=h;cv2.getContext('2d').putImageData(out,0,0);
+ prep();
 }
 let raf=0;
 ['br','co','sh'].forEach(id=>$('#'+id).oninput=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(render)});
@@ -474,17 +478,35 @@ async function makeFile(){
 }
 let tt=0;
 function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{t.hidden=true},2600)}
-$('#save').onclick=async()=>{
- const f=await makeFile(),u=URL.createObjectURL(f),a=document.createElement('a');
+/* ---------- 保存・共有（iPhone対応：送信用ファイルを先に作っておく） ---------- */
+const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+let pf=null,pt=0,pseq=0;
+function prep(){pf=null;clearTimeout(pt);const n=++pseq;pt=setTimeout(async()=>{try{const f=await makeFile();if(n===pseq)pf=f}catch(e){}},350)}
+document.querySelectorAll('input[name=fmt]').forEach(r=>r.addEventListener('change',prep));
+const canShareFile=f=>!!(navigator.canShare&&navigator.canShare({files:[f]}));
+function showImg(f){
+ const o=document.createElement('div');o.className='ov';
+ o.innerHTML='<div class="mu" style="text-align:center">画像を長押しして「写真に追加」を選んでください</div><img alt=""><button class="btn">閉じる</button>';
+ o.querySelector('img').src=URL.createObjectURL(f);
+ o.querySelector('button').onclick=()=>o.remove();
+ document.body.appendChild(o);
+}
+function doShare(){
+ if(!pf){toast('準備中です。少し待ってからもう一度押してください');return}
+ const f=pf;
+ if(canShareFile(f))navigator.share({files:[f]}).catch(e=>{if(e.name!=='AbortError')toast('共有できませんでした')});
+ else if(f.type==='image/jpeg')showImg(f);
+ else toast('この環境では共有できません。保存してから送ってください');
+}
+function doSave(f){
+ const u=URL.createObjectURL(f),a=document.createElement('a');
  a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(u),10000);toast('保存しました：'+f.name);
-};
-$('#share').onclick=async()=>{
- const f=await makeFile();
- if(navigator.canShare&&navigator.canShare({files:[f]})){
-  try{await navigator.share({files:[f]})}catch(e){if(e.name!=='AbortError')toast('共有できませんでした')}
- }else toast('この環境では共有できません。保存してから送ってください');
-};
+}
+$('#share').onclick=doShare;
+/* iPhoneは「画像を保存」を共有メニューから選ぶと写真に入る */
+$('#save').onclick=()=>{if(IOS){doShare();return}(pf?Promise.resolve(pf):makeFile()).then(doSave)};
+if(IOS)document.querySelector('.pn[data-p=ou]').insertAdjacentHTML('beforeend','<div class="mu">iPhone：「保存」を押し、メニューの「画像を保存」を選ぶと写真に入ります</div>');
 
 /* ---------- 文字抽出（OCR：Tesseract.js） ---------- */
 const TESS_URL='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
