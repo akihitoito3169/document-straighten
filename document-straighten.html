@@ -20,7 +20,7 @@ h1{font-size:20px;text-align:center;margin:8px 0 16px}
 canvas{display:block;width:100%;border-radius:10px;background:var(--pv)}
 #adjc{touch-action:none}
 .opt{display:flex;align-items:center;gap:10px;padding:8px 0}
-.sl{display:flex;align-items:center;gap:8px;padding:4px 0}.sl span:first-child{width:92px}.sl input{flex:1}.sl b{width:40px;text-align:right;font-weight:400}
+.sl{display:flex;align-items:center;gap:8px;padding:4px 0}.sl span:first-child{width:6.8em;white-space:nowrap}.sl input{flex:1}.sl b{width:40px;text-align:right;font-weight:400}
 #stat{text-align:center;min-height:20px}
 body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1{display:none}
 .full:not([hidden]){display:flex;flex-direction:column;gap:8px;height:calc(100vh - 32px);height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
@@ -58,6 +58,7 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
  <div class="card" style="text-align:center">斜めに撮った書類を、本来の縦横比でまっすぐ・読みやすく補正します。</div>
  <button class="btn" id="cam">📷 カメラで撮影</button><input type="file" accept="image/*" capture="environment" id="f1" hidden>
  <label class="btn sub">🖼 写真を選択<input type="file" accept="image/*" id="f2" hidden></label>
+ <div id="camfail" class="card" hidden><div id="camfail-msg"></div><label class="btn sub" style="margin:8px 0 0">📷 端末のカメラアプリで撮影<input type="file" accept="image/*" capture="environment" id="f3" hidden></label></div>
  <div class="mu" id="stat">自動検出エンジンを読み込み中…</div>
 </section>
 
@@ -127,7 +128,7 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
 const $=s=>document.querySelector(s);
 const scr={home:$('#home'),camv:$('#camv'),adj:$('#adj'),res:$('#res'),ocr:$('#ocr')};
 const show=n=>{for(const k in scr)scr[k].hidden=k!==n;document.body.dataset.s=n};
-let img=null,pts=[],base=null,scale=1,drag=-1,cvReady=false;
+let img=null,pts=[],base=null,scale=1,drag=-1,cvReady=false,touched=false;
 const A4=Math.SQRT2;
 
 /* ---------- OpenCV.js の読み込み（自動検出用） ---------- */
@@ -140,7 +141,7 @@ const A4=Math.SQRT2;
  let thenCalled=false;
  const t=setInterval(()=>{
   if(!window.cv)return;
-  if(cv.Mat){clearInterval(t);cvReady=true;$('#stat').textContent='自動検出：準備OK';return}
+  if(cv.Mat){clearInterval(t);cvReady=true;$('#stat').textContent='自動検出：準備OK';if(img&&!scr.adj.hidden&&!touched)autoDetect(true);return}
   if(typeof cv.then==='function'&&!thenCalled){thenCalled=true;cv.then(m=>{if(m&&m.then)delete m.then;window.cv=m})}
  },300);
 })();
@@ -149,7 +150,9 @@ const A4=Math.SQRT2;
 function load(file){
  if(!file)return;
  const im=new Image();
+ im.onerror=()=>toast('画像を読み込めませんでした。別の写真でお試しください');
  im.onload=()=>{
+  touched=false;
   const m=3000,k=Math.min(1,m/Math.max(im.width,im.height));
   if(k<1){const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);img=c}else img=im;
   const W=img.width,H=img.height,mx=W*.1,my=H*.1;
@@ -159,19 +162,27 @@ function load(file){
  };
  im.src=URL.createObjectURL(file);
 }
-$('#f1').onchange=e=>load(e.target.files[0]);
-$('#f2').onchange=e=>load(e.target.files[0]);
+const pick=e=>{const f=e.target.files[0];e.target.value='';load(f)};
+$('#f1').onchange=pick;
+$('#f2').onchange=pick;
 
 /* ---------- アプリ内カメラ（非対応時は端末のカメラ入力へ） ---------- */
 let stream=null;
 function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
 $('#cam').onclick=async()=>{
- if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('#f1').click();return}
+ $('#camfail').hidden=true;
+ /* iPhoneや非対応環境は、端末のカメラをそのまま呼び出す（ボタンを押した直後でないと動かないため、awaitの前に実行） */
+ if(IOS||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('#f1').click();return}
  try{
   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:4096},height:{ideal:2160}},audio:false});
   $('#vid').srcObject=stream;show('camv');
- }catch(e){$('#f1').click()}
+  try{await $('#vid').play()}catch(e){}
+ }catch(e){
+  const m={NotAllowedError:'カメラの使用が許可されていません。アドレスバー左のアイコンからサイトの設定を開き、カメラを許可してください。',NotFoundError:'カメラが見つかりません。',NotReadableError:'カメラを他のアプリが使っています。'}[e.name]||'アプリ内でカメラを起動できませんでした。';
+  $('#camfail-msg').textContent=m;$('#camfail').hidden=false;
+ }
 };
+$('#f3').onchange=pick;
 $('#camx').onclick=()=>{stopCam();show('home')};
 $('#shot').onclick=()=>{
  const v=$('#vid');if(!v.videoWidth)return;
@@ -216,7 +227,7 @@ function evpt(e){const r=ac.getBoundingClientRect();return[(e.clientX-r.left)/sc
 ac.onpointerdown=e=>{
  const q=evpt(e);let bi=-1,bd=40/scale;
  pts.forEach((p,i)=>{const d=Math.hypot(p[0]-q[0],p[1]-q[1]);if(d<bd){bd=d;bi=i}});
- drag=bi;if(bi>=0){ac.setPointerCapture(e.pointerId);draw()}
+ drag=bi;if(bi>=0){touched=true;ac.setPointerCapture(e.pointerId);draw()}
 };
 ac.onpointermove=e=>{
  if(drag<0)return;const q=evpt(e);
@@ -230,8 +241,10 @@ $('#back2').onclick=()=>{show('adj');layout()};
 
 /* ---------- 四隅の自動検出（OpenCV.js） ---------- */
 function order(p){
- const s=p.map(a=>a[0]+a[1]),d=p.map(a=>a[1]-a[0]);
- return[p[s.indexOf(Math.min(...s))],p[d.indexOf(Math.min(...d))],p[s.indexOf(Math.max(...s))],p[d.indexOf(Math.max(...d))]];
+ const cx=p.reduce((a,q)=>a+q[0],0)/4,cy=p.reduce((a,q)=>a+q[1],0)/4;
+ const q=[...p].sort((a,b)=>Math.atan2(a[1]-cy,a[0]-cx)-Math.atan2(b[1]-cy,b[0]-cx));
+ let k=0,m=Infinity;q.forEach((v,i)=>{const t=v[0]+v[1];if(t<m){m=t;k=i}});
+ return[q[k],q[(k+1)%4],q[(k+2)%4],q[(k+3)%4]];
 }
 /* 四角形の採点：辺に沿ったエッジの有無・内外の明暗差・角度の直角さ・大きさ */
 function polyArea(q){let a=0;for(let i=0;i<4;i++){const p=q[i],r=q[(i+1)%4];a+=p[0]*r[1]-r[0]*p[1]}return Math.abs(a)/2}
@@ -416,7 +429,11 @@ function tab(after){
  }
 }
 $('#ta').onclick=()=>tab(true);$('#tb').onclick=()=>tab(false);
-$('#go').onclick=()=>{show('res');tab(true);panel('ar');setTimeout(compute,30)};
+$('#go').onclick=()=>{
+ if(polyArea(pts)<img.width*img.height*.005){toast('四隅の位置を、書類の四隅に合わせてください');return}
+ pts=order(pts);draw();
+ show('res');tab(true);panel('ar');setTimeout(compute,30);
+};
 
 /* ---------- 白黒化（局所しきい値） ---------- */
 function bwConv(gr,w,h,o){
@@ -518,7 +535,7 @@ function loadTess(){
 /* 日本語OCRが入れがちな文字間の空白を取り除く */
 function cleanOcr(t){
  const cj='[\\u3000-\\u30ff\\u3400-\\u9fff\\uff00-\\uffef]';
- return t.replace(new RegExp('('+cj+')[ \\t]+(?=\\S)','g'),'$1').replace(new RegExp('(?<=\\S)[ \\t]+(?='+cj+')','g'),'').replace(/\n{3,}/g,'\n\n').trim();
+ return t.replace(new RegExp('('+cj+')[ \\t]+(?=\\S)','g'),'$1').replace(new RegExp('(\\S)[ \\t]+('+cj+')','g'),'$1$2').replace(/\n{3,}/g,'\n\n').trim();
 }
 async function runOcr(){
  if(ocrBusy)return;ocrBusy=true;
