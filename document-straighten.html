@@ -501,7 +501,7 @@ function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeou
 const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 /* LINE・Instagram・Facebookなどのアプリ内ブラウザ */
 const INAPP=/\b(Line|FBAN|FBAV|Instagram|MicroMessenger|Twitter)\b/i.test(navigator.userAgent);
-if(INAPP){const ext=location.origin+location.pathname+'?openExternalBrowser=1';$('#stat').insertAdjacentHTML('beforebegin','<div class="card"><b>アプリ内ブラウザで開いています</b><div class="mu" style="margin-top:4px">LINEなどの中では、カメラや保存が使えないことがあります。下のボタンでChromeやSafariに開き直すのが確実です。</div><a class="btn" style="text-decoration:none" href="'+ext+'">ブラウザで開き直す</a></div>')}
+if(INAPP){const isLine=/\bLine\b/i.test(navigator.userAgent),ext=location.origin+location.pathname+'?openExternalBrowser=1';$('#stat').insertAdjacentHTML('beforebegin','<div class="card"><b>アプリ内ブラウザで開いています</b><div class="mu" style="margin-top:4px">LINEなどの中では、カメラや保存が使えないことがあります。'+(isLine?'下のボタンでChromeやSafariに開き直すのが確実です。':'メニューから「ブラウザで開く」を選び、ChromeやSafariで開き直すのが確実です。')+'</div>'+(isLine?'<a class="btn" style="text-decoration:none" href="'+ext+'">ブラウザで開き直す</a>':'')+'</div>')}
 let pf=null,pt=0,pseq=0;
 function prep(){pf=null;clearTimeout(pt);const n=++pseq;pt=setTimeout(async()=>{try{const f=await makeFile();if(n===pseq)pf=f}catch(e){}},350)}
 document.querySelectorAll('input[name=fmt]').forEach(r=>r.addEventListener('change',prep));
@@ -527,7 +527,7 @@ function doSave(f){
 }
 $('#share').onclick=doShare;
 /* iPhoneは「画像を保存」を共有メニューから選ぶと写真に入る */
-$('#save').onclick=()=>{if(IOS){doShare();return}if(INAPP){(pf?Promise.resolve(pf):makeFile()).then(f=>{if(f.type==='image/jpeg')showImg(f);else toast('PDFの保存は、ブラウザで開き直してから行ってください')});return}(pf?Promise.resolve(pf):makeFile()).then(doSave)};
+$('#save').onclick=()=>{if(IOS){doShare();return}if(INAPP){(pf?Promise.resolve(pf):makeFile()).then(f=>{if(canShareFile(f)){navigator.share({files:[f]}).catch(e=>{if(e.name!=='AbortError')toast('共有できませんでした')})}else if(f.type==='image/jpeg')showImg(f);else toast('PDFの保存は、ブラウザで開き直してから行ってください')});return}(pf?Promise.resolve(pf):makeFile()).then(doSave)};
 if(IOS)document.querySelector('.pn[data-p=ou]').insertAdjacentHTML('beforeend','<div class="mu">iPhone：「保存」を押し、メニューの「画像を保存」を選ぶと写真に入ります</div>');
 
 /* ---------- 文字抽出（OCR：Tesseract.js） ---------- */
@@ -576,7 +576,7 @@ $('#osv').onclick=()=>{
  const name=`書類テキスト_${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.txt`;
  const u=URL.createObjectURL(new Blob(['\uFEFF'+t],{type:'text/plain;charset=utf-8'})),a=document.createElement('a');
  a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();
- setTimeout(()=>URL.revokeObjectURL(u),10000);toast('保存しました：'+name);
+ setTimeout(()=>URL.revokeObjectURL(u),10000);toast(INAPP?'保存できないときは「コピー」を使ってください':'保存しました：'+name);
 };
 $('#osh').onclick=async()=>{
  const t=$('#otext').value;if(!t)return;
