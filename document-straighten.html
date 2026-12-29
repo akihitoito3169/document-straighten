@@ -361,10 +361,37 @@ function pickBest(cands,W,H,edt,gd,cd){
    const y=Math.round(q[0][1]*(1-u)*(1-v)+q[1][1]*u*(1-v)+q[2][1]*u*v+q[3][1]*(1-u)*v);
    if(x>=0&&y>=0&&x<W&&y<H){s+=gd[y*W+x];n++}}
   return n?s/n:0};
- const bb=bright(b.q);
- const o=L.filter(x=>x.a>b.a*1.04&&x.a<b.a*1.4&&x.s>=.98*b.s&&x.a/(W*H)<.75&&bright(x.q)>=bb-25&&b.q.every(p=>inQuad(x.q,p,tol))).sort((x,y)=>y.a-x.a)[0];
- detScore=(o||b).s;
- return(o||b).q;
+ /* 辺のすぐ内側の明るさ: 用紙は辺の際まで明るいが、用紙を含む外側の物体
+    （黒いノートPC等）は辺の内側に暗い枠がある。内部平均の明るさは
+    内側の用紙に引っ張られて差が出にくいため、辺際で測る */
+ const edgeIn=q=>{let s=0,n=0;const off=Math.max(4,Math.min(W,H)*.012);
+  const cx=(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4,cy=(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4;
+  for(let i=0;i<4;i++){const a=q[i],c=q[(i+1)%4],dx=c[0]-a[0],dy=c[1]-a[1],len=Math.hypot(dx,dy)||1;
+   let nx=-dy/len,ny=dx/len;
+   if((cx-(a[0]+c[0])/2)*nx+(cy-(a[1]+c[1])/2)*ny<0){nx=-nx;ny=-ny}
+   for(let j=0;j<40;j++){const t=.05+.9*j/39;
+    const x=Math.round(a[0]+dx*t+nx*off),y=Math.round(a[1]+dy*t+ny*off);
+    if(x>=0&&y>=0&&x<W&&y<H){s+=gd[y*W+x];n++}}}
+  return n?s/n:0};
+ /* 内側候補の優先: 最高点の四角の中に、点数が近く（88%以上）・面積が45〜92%で・
+    辺際がずっと明るい候補があれば、それが用紙で外側は下敷きの物体とみなす
+    （近め撮影で用紙が大きく、PC全体の四角が直接最高点になる誤検出対策 2026-12-29。
+     外側候補は内部の文字密度でも加点されるため、採点だけでは勝てないことがある） */
+ let cur=b,demoted=false;
+ for(let k=0;k<3;k++){
+  const inner=L.filter(x=>x!==cur&&x.a>=.45*cur.a&&x.a<=.92*cur.a&&x.s>=.88*cur.s
+   &&x.q.every(p=>inQuad(cur.q,p,tol))
+   &&edgeIn(x.q)>=edgeIn(cur.q)+40&&bright(x.q)>=bright(cur.q)+5)
+   .sort((x,y)=>y.s-x.s)[0];
+  if(!inner)break;
+  cur=inner;demoted=true;
+ }
+ const bb=bright(cur.q);
+ /* 内側優先が働いた場合は外側へ乗り換え戻さない。乗り換え先の明るさ条件も
+    「同じ用紙の少し大きい四角なら内部平均はほぼ変わらない」として-25から-10に厳格化 */
+ const o=demoted?null:L.filter(x=>x.a>cur.a*1.04&&x.a<cur.a*1.4&&x.s>=.98*cur.s&&x.a/(W*H)<.75&&bright(x.q)>=bb-10&&cur.q.every(p=>inQuad(x.q,p,tol))).sort((x,y)=>y.a-x.a)[0];
+ detScore=(o||cur).s;
+ return(o||cur).q;
 }
 /* マスク画像から四角形候補を集める（凸包と輪郭そのものの両方を近似）。
    subset=true のときは近似が5〜6角形でも、頂点を落とした四角形を候補にする
