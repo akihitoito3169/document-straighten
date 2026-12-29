@@ -161,9 +161,9 @@ const A4=Math.SQRT2;
 /* ---------- 画像の読み込み ---------- */
 function load(file){
  if(!file)return;
- const im=new Image();
- im.onerror=()=>toast('画像を読み込めませんでした。別の写真でお試しください');
- im.onload=()=>{
+ const im=new Image(),url=URL.createObjectURL(file);
+ im.onerror=()=>{URL.revokeObjectURL(url);toast('画像を読み込めませんでした。別の写真でお試しください')};
+ im.onload=()=>{URL.revokeObjectURL(url);
   touched=false;
   const m=3000,k=Math.min(1,m/Math.max(im.width,im.height));
   if(k<1){const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);img=c}else img=im;
@@ -177,7 +177,7 @@ function load(file){
   else if(cvFailed){pendingAuto=false;astat('自動検出エンジンを読み込めませんでした。手動で四隅を合わせてください')}
   else astat('自動検出エンジンを読み込み中…（四角は仮表示です）');
  };
- im.src=URL.createObjectURL(file);
+ im.src=url;
 }
 const pick=e=>{const f=e.target.files[0];e.target.value='';load(f)};
 $('#f1').onchange=pick;
@@ -204,15 +204,16 @@ $('#cam').onclick=async e=>{
 $('#f3').onchange=pick;
 $('#camx').onclick=()=>{stopCam();show('home')};
 $('#shot').onclick=()=>{
- const v=$('#vid');if(!v.videoWidth)return;
+ const v=$('#vid');if(!v.videoWidth){toast('カメラの準備中です。少し待ってから撮影してください');return}
  const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
  c.getContext('2d').drawImage(v,0,0);
- stopCam();c.toBlob(b=>load(b),'image/jpeg',.95);
+ stopCam();c.toBlob(b=>{if(b)load(b);else{show('home');toast('撮影画像を作れませんでした。もう一度お試しください')}},'image/jpeg',.95);
 };
 
 /* ---------- 範囲調整キャンバス ---------- */
 const ac=$('#adjc'),ax=ac.getContext('2d');
 function layout(){
+ if(!img)return;
  const v=ac.parentElement,w=v.clientWidth||320,h=v.clientHeight||400;
  const dpr=window.devicePixelRatio||1;
  scale=Math.min(w/img.width,h/img.height);
@@ -222,6 +223,7 @@ function layout(){
  draw();
 }
 function draw(){
+ if(!img)return;
  const k=ac.width/img.width;
  ax.setTransform(1,0,0,1,0,0);
  ax.drawImage(img,0,0,ac.width,ac.height);
@@ -253,9 +255,9 @@ ac.onpointermove=e=>{
  pts[drag]=[Math.max(0,Math.min(img.width,q[0])),Math.max(0,Math.min(img.height,q[1]))];draw();
 };
 ac.onpointerup=ac.onpointercancel=()=>{drag=-1;draw()};
-$('#reset').onclick=()=>{const W=img.width,H=img.height,mx=W*.1,my=H*.1;pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];pendingAuto=false;astat('初期位置に戻しました。手動で四隅を合わせてください');draw()};
+$('#reset').onclick=()=>{const W=img.width,H=img.height,mx=W*.1,my=H*.1;pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];pendingAuto=false;touched=true;astat('初期位置に戻しました。手動で四隅を合わせてください');draw()};
 $('#auto').onclick=()=>autoDetect(false);
-$('#back1').onclick=()=>{show('home')};
+$('#back1').onclick=()=>{pendingAuto=false;show('home')};
 $('#back2').onclick=()=>{show('adj');layout()};
 
 /* ---------- 四隅の自動検出（OpenCV.js） ---------- */
@@ -350,7 +352,17 @@ function pickBest(cands,W,H,edt,gd,cd){
  if(!L.length)return null;
  L.sort((x,y)=>y.s-x.s);
  const b=L[0],tol=.012*Math.hypot(W,H);
- const o=L.filter(x=>x.a>b.a*1.04&&x.a<b.a*1.4&&x.s>=.93*b.s&&x.a/(W*H)<.75&&b.q.every(p=>inQuad(x.q,p,tol))).sort((x,y)=>y.a-x.a)[0];
+ /* 外側候補の内部が最良候補より大幅に暗い場合は乗り換えない
+    （黒いノートPCの上の白用紙で、用紙候補からPC全体の四角へ乗り換える誤検出対策） */
+ const bright=q=>{let s=0,n=0;
+  for(let iu=1;iu<10;iu++)for(let iv=1;iv<10;iv++){
+   const u=iu/10,v=iv/10;
+   const x=Math.round(q[0][0]*(1-u)*(1-v)+q[1][0]*u*(1-v)+q[2][0]*u*v+q[3][0]*(1-u)*v);
+   const y=Math.round(q[0][1]*(1-u)*(1-v)+q[1][1]*u*(1-v)+q[2][1]*u*v+q[3][1]*(1-u)*v);
+   if(x>=0&&y>=0&&x<W&&y<H){s+=gd[y*W+x];n++}}
+  return n?s/n:0};
+ const bb=bright(b.q);
+ const o=L.filter(x=>x.a>b.a*1.04&&x.a<b.a*1.4&&x.s>=.98*b.s&&x.a/(W*H)<.75&&bright(x.q)>=bb-25&&b.q.every(p=>inQuad(x.q,p,tol))).sort((x,y)=>y.a-x.a)[0];
  detScore=(o||b).s;
  return(o||b).q;
 }
@@ -368,7 +380,7 @@ function quadsFrom(mask,W,H,out,subset){
   for(const src of[hull,cn]){
    const per=cv.arcLength(src,true);let found=false;
    for(const e of[.01,.015,.02,.03,.045,.06]){
-    const ap=new cv.Mat();cv.approxPolyDP(src,e*per,true);
+    const ap=new cv.Mat();cv.approxPolyDP(src,ap,e*per,true);
     if(ap.rows===4){const d=ap.data32S;out.push(order([[d[0],d[1]],[d[2],d[3]],[d[4],d[5]],[d[6],d[7]]]));found=true}
     else if(subset&&(ap.rows===5||ap.rows===6)){
      const d=ap.data32S,pts=[];for(let i=0;i<ap.rows;i++)pts.push([d[i*2],d[i*2+1]]);
@@ -415,21 +427,26 @@ function lineQuads(g,W,H){
    if(Math.abs(a.rho-b.rho)<Math.min(W,H)*.15)continue;
    pairs.push([a,b]);
   }
-  for(const[a,b]of pairs)for(const[c,d]of pairs){
+  outer:for(const[a,b]of pairs)for(const[c,d]of pairs){
    let dp=Math.abs((a.ang-c.ang)%Math.PI);dp=Math.min(dp,Math.PI-dp);
    if(Math.abs(dp-Math.PI/2)>.6)continue;
    const pts=[inter(a,c),inter(a,d),inter(b,d),inter(b,c)];
    if(pts.some(p=>!p))continue;
    const q=order(pts),ar=polyArea(q)/(W*H);
    if(ar>.05&&ar<.93)out.push(q);
-   if(out.length>400)return out;
+   if(out.length>400)break outer;
   }
  }catch(err){console.error(err)}
  e.delete();ls.delete();
  return out;
 }
+let detecting=false;
 function autoDetect(quiet,attempt){
  attempt=attempt||0;
+ if(detecting)return;detecting=true;
+ try{autoDetectInner(quiet,attempt)}finally{detecting=false}
+}
+function autoDetectInner(quiet,attempt){
  if(!cvReady){pendingAuto=true;astat(cvFailed?'自動検出エンジンを読み込めませんでした。手動で四隅を合わせてください':'自動検出エンジンを読み込み中…（四角は仮表示です）');
   if(!quiet)toast(cvFailed?'自動検出エンジンを読み込めませんでした。手動で四隅を合わせてください':'自動検出エンジンを読み込み中です。準備ができたら自動で検出します');return}
  pendingAuto=false;astat('自動検出中…');
@@ -471,8 +488,10 @@ function autoDetect(quiet,attempt){
    del.push(bm,bmm);bright.push(bm,bmm);
   }
   const cands=[];
-  masks.forEach(m=>quadsFrom(m,W,H,cands));
-  bright.forEach(m=>quadsFrom(m,W,H,cands,true));
+  /* マスク1つで例外が出ても検出全体を落とさない（approxPolyDPの引数不足で
+     全マスクが例外になり自動検出が毎回失敗した事故の再発防止、2026-12-29） */
+  masks.forEach(m=>{try{quadsFrom(m,W,H,cands)}catch(e){console.error(e)}});
+  bright.forEach(m=>{try{quadsFrom(m,W,H,cands,true)}catch(e){console.error(e)}});
   lineQuads(g,W,H).forEach(q=>cands.push(q));
   const gd=g.data,edt=ed.data;
   best=pickBest(cands,W,H,edt,gd,src.data);
@@ -588,7 +607,14 @@ function tab(after){
 $('#ta').onclick=()=>tab(true);$('#tb').onclick=()=>tab(false);
 $('#go').onclick=()=>{
  if(polyArea(pts)<img.width*img.height*.005){toast('四隅の位置を、書類の四隅に合わせてください');return}
- pts=order(pts);draw();
+ pts=order(pts);
+ /* 凹んだ四角・交差した四角は透視変換が折り返して壊れた画像になるため止める */
+ let sign=0,ok=true;
+ for(let i=0;i<4;i++){const a=pts[i],b=pts[(i+1)%4],c=pts[(i+2)%4];
+  const cr=(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);
+  if(Math.abs(cr)<1||(sign&&Math.sign(cr)!==sign))ok=false;sign=Math.sign(cr)||sign}
+ if(!ok){toast('四隅の形が崩れています。書類の四隅に合わせて直してください');draw();return}
+ draw();
  show('res');tab(true);panel('ar');setTimeout(compute,30);
 };
 
@@ -644,6 +670,7 @@ $('#bw').oninput=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(render
 async function makeFile(){
  const pdf=document.querySelector('input[name=fmt]:checked').value==='pdf';
  const cvs=$('#out'),jb=await new Promise(r=>cvs.toBlob(r,'image/jpeg',.92));
+ if(!jb)throw new Error('toBlob failed');
  const d=new Date(),z=n=>String(n).padStart(2,'0');
  const stamp=`${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
  let blob=jb,name=`書類補正_${stamp}.jpg`,type='image/jpeg';
@@ -665,14 +692,14 @@ $('#inst').onclick=async()=>{if(!dip)return;dip.prompt();try{await dip.userChoic
 addEventListener('appinstalled',()=>{$('#inst').hidden=true;toast('端末に追加しました')});
 if(IOS&&!standalone&&!INAPP)$('#iosinst').hidden=false;
 let pf=null,pt=0,pseq=0;
-function prep(){pf=null;clearTimeout(pt);const n=++pseq;pt=setTimeout(async()=>{try{const f=await makeFile();if(n===pseq)pf=f}catch(e){}},350)}
+function prep(){pf=null;clearTimeout(pt);const n=++pseq;pt=setTimeout(async()=>{try{const f=await makeFile();if(n===pseq)pf=f}catch(e){console.error(e)}},350)}
 document.querySelectorAll('input[name=fmt]').forEach(r=>r.addEventListener('change',prep));
 const canShareFile=f=>!!(navigator.canShare&&navigator.canShare({files:[f]}));
 function showImg(f){
  const o=document.createElement('div');o.className='ov';
  o.innerHTML='<div class="mu" style="text-align:center">画像を長押しして「写真に追加」を選んでください</div><img alt=""><button class="btn">閉じる</button>';
- o.querySelector('img').src=URL.createObjectURL(f);
- o.querySelector('button').onclick=()=>o.remove();
+ const u=URL.createObjectURL(f);o.querySelector('img').src=u;
+ o.querySelector('button').onclick=()=>{URL.revokeObjectURL(u);o.remove()};
  document.body.appendChild(o);
 }
 function doShare(){
@@ -689,7 +716,7 @@ function doSave(f){
 }
 $('#share').onclick=doShare;
 /* iPhoneは「画像を保存」を共有メニューから選ぶと写真に入る */
-$('#save').onclick=()=>{if(IOS){doShare();return}if(INAPP){(pf?Promise.resolve(pf):makeFile()).then(f=>{if(canShareFile(f)){navigator.share({files:[f]}).catch(e=>{if(e.name!=='AbortError')toast('共有できませんでした')})}else if(f.type==='image/jpeg')showImg(f);else toast('PDFの保存は、ブラウザで開き直してから行ってください')});return}(pf?Promise.resolve(pf):makeFile()).then(doSave)};
+$('#save').onclick=()=>{if(IOS){doShare();return}if(INAPP){(pf?Promise.resolve(pf):makeFile()).then(f=>{if(canShareFile(f)){navigator.share({files:[f]}).catch(e=>{if(e.name!=='AbortError')toast('共有できませんでした')})}else if(f.type==='image/jpeg')showImg(f);else toast('PDFの保存は、ブラウザで開き直してから行ってください')}).catch(()=>toast('保存用ファイルを作れませんでした'));return}(pf?Promise.resolve(pf):makeFile()).then(doSave).catch(()=>toast('保存用ファイルを作れませんでした'))};
 if(IOS)document.querySelector('.pn[data-p=ou]').insertAdjacentHTML('beforeend','<div class="mu">iPhone：「保存」を押し、メニューの「画像を保存」を選ぶと写真に入ります</div>');
 
 /* ---------- 文字抽出（OCR：Tesseract.js） ---------- */
@@ -729,8 +756,9 @@ $('#ocrgo').onclick=()=>{show('ocr');runOcr()};
 $('#ob').onclick=()=>show('res');
 $('#ocp').onclick=async()=>{
  const t=$('#otext').value;if(!t)return;
- try{await navigator.clipboard.writeText(t)}catch(e){const a=$('#otext');a.select();document.execCommand('copy')}
- toast('コピーしました');
+ try{await navigator.clipboard.writeText(t);toast('コピーしました')}
+ catch(e){const a=$('#otext');a.select();let ok=false;try{ok=document.execCommand('copy')}catch(e2){}
+  toast(ok?'コピーしました':'コピーできませんでした。長押しで選択してコピーしてください')}
 };
 $('#osv').onclick=()=>{
  const t=$('#otext').value;if(!t){toast('保存する文字がありません');return}
