@@ -50,7 +50,7 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom));background:#1b2330;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:9;max-width:90%;text-align:center}
 #otext{flex:1 1 0;min-height:0;width:100%;resize:none;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:16px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;padding:10px}
 #ocr .row .btn{padding:12px 4px;font-size:15px}
-#adj .row .btn{padding:12px 4px;font-size:15px;white-space:nowrap;gap:4px}
+#adj .row .btn{padding:12px 2px;font-size:14px;white-space:nowrap;gap:3px}
 #adj .row .btn .ic{width:1em;height:1em}
 .ov{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column;gap:10px;padding:16px;align-items:center}
 .ov img{flex:1;min-height:0;max-width:100%;object-fit:contain;-webkit-touch-callout:default}
@@ -76,9 +76,9 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
 
 <section id="adj" class="full" hidden>
  <div class="stage"><canvas id="adjc"></canvas></div>
- <div class="mu" style="text-align:center">丸い点をドラッグして、書類の四隅に合わせます。</div>
+ <div class="mu" id="adjhint" style="text-align:center">丸い点をドラッグして、書類の四隅に合わせます。</div>
  <div class="mu" id="astat" style="text-align:center;font-weight:700"></div>
- <div class="row"><button class="btn sub" id="back1"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>選び直す</button><button class="btn sub" id="reset">やり直し</button><button class="btn sub" id="auto">自動検出</button></div>
+ <div class="row"><button class="btn sub" id="back1"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>選び直す</button><button class="btn sub" id="reset">やり直し</button><button class="btn sub" id="auto">自動検出</button><button class="btn sub" id="lasso">囲んで検出</button></div>
  <button class="btn" id="go">補正する<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
 </section>
 
@@ -136,6 +136,7 @@ const $=s=>document.querySelector(s);
 const scr={home:$('#home'),camv:$('#camv'),adj:$('#adj'),res:$('#res'),ocr:$('#ocr')};
 const show=n=>{for(const k in scr)scr[k].hidden=k!==n;document.body.dataset.s=n};
 let detScore=1,img=null,pts=[],base=null,scale=1,drag=-1,cvReady=false,touched=false,pendingAuto=false,cvFailed=false;
+let lasso=false,lassoOn=false,lassoPts=[];
 const astat=t=>{const e=$('#astat');if(e)e.textContent=t};
 const A4=Math.SQRT2;
 
@@ -164,7 +165,7 @@ function load(file){
  const im=new Image(),url=URL.createObjectURL(file);
  im.onerror=()=>{URL.revokeObjectURL(url);toast('画像を読み込めませんでした。別の写真でお試しください')};
  im.onload=()=>{URL.revokeObjectURL(url);
-  touched=false;
+  touched=false;exitLasso();
   const m=3000,k=Math.min(1,m/Math.max(im.width,im.height));
   if(k<1){const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);img=c}else img=im;
   const W=img.width,H=img.height,mx=W*.1,my=H*.1;
@@ -231,6 +232,14 @@ function draw(){
  ax.fillStyle='rgba(11,99,229,.15)';ax.fill();
  ax.lineWidth=2.5*(window.devicePixelRatio||1);ax.strokeStyle='#0b63e5';ax.stroke();
  pts.forEach(p=>{ax.beginPath();ax.arc(p[0]*k,p[1]*k,11*(window.devicePixelRatio||1),0,7);ax.fillStyle='#fff';ax.fill();ax.stroke()});
+ if(lassoPts.length>1){
+  ax.beginPath();lassoPts.forEach((p,i)=>i?ax.lineTo(p[0]*k,p[1]*k):ax.moveTo(p[0]*k,p[1]*k));
+  if(!lassoOn)ax.closePath();
+  ax.fillStyle='rgba(232,89,12,.12)';ax.fill();
+  ax.lineWidth=3*(window.devicePixelRatio||1);ax.strokeStyle='#e8590c';ax.stroke();
+  ax.beginPath();ax.arc(lassoPts[0][0]*k,lassoPts[0][1]*k,7*(window.devicePixelRatio||1),0,7);
+  ax.fillStyle='#e8590c';ax.fill();
+ }
  if(drag>=0){
   const d=window.devicePixelRatio||1,R=60*d,z=3,p=pts[drag];
   const cx=(p[0]*k<ac.width/2)?ac.width-R-8*d:R+8*d,cy=R+8*d,sr=R/(k*z);
@@ -245,20 +254,62 @@ function draw(){
 }
 window.addEventListener('resize',()=>{if(!scr.adj.hidden)layout()});
 function evpt(e){const r=ac.getBoundingClientRect();return[(e.clientX-r.left)/scale,(e.clientY-r.top)/scale]}
+const clampPt=q=>[Math.max(0,Math.min(img.width,q[0])),Math.max(0,Math.min(img.height,q[1]))];
 ac.onpointerdown=e=>{
- const q=evpt(e);let bi=-1,bd=40/scale;
+ const q=evpt(e);
+ if(lasso){lassoOn=true;lassoPts=[clampPt(q)];ac.setPointerCapture(e.pointerId);draw();return}
+ let bi=-1,bd=40/scale;
  pts.forEach((p,i)=>{const d=Math.hypot(p[0]-q[0],p[1]-q[1]);if(d<bd){bd=d;bi=i}});
  drag=bi;if(bi>=0){touched=true;ac.setPointerCapture(e.pointerId);draw()}
 };
 ac.onpointermove=e=>{
- if(drag<0)return;const q=evpt(e);
- pts[drag]=[Math.max(0,Math.min(img.width,q[0])),Math.max(0,Math.min(img.height,q[1]))];draw();
+ const q=evpt(e);
+ if(lasso){if(!lassoOn)return;const p=clampPt(q),last=lassoPts[lassoPts.length-1];
+  if(Math.hypot(p[0]-last[0],p[1]-last[1])>Math.max(4,img.width*.004)){lassoPts.push(p);draw()}return}
+ if(drag<0)return;
+ pts[drag]=clampPt(q);draw();
 };
-ac.onpointerup=ac.onpointercancel=()=>{drag=-1;draw()};
-$('#reset').onclick=()=>{const W=img.width,H=img.height,mx=W*.1,my=H*.1;pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];pendingAuto=false;touched=true;astat('初期位置に戻しました。手動で四隅を合わせてください');draw()};
-$('#auto').onclick=()=>autoDetect(false);
-$('#back1').onclick=()=>{pendingAuto=false;show('home')};
+ac.onpointerup=ac.onpointercancel=e=>{
+ if(lasso&&lassoOn){lassoOn=false;finishLasso();return}
+ drag=-1;draw();
+};
+$('#reset').onclick=()=>{exitLasso();const W=img.width,H=img.height,mx=W*.1,my=H*.1;pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];pendingAuto=false;touched=true;astat('初期位置に戻しました。手動で四隅を合わせてください');draw()};
+$('#auto').onclick=()=>{exitLasso();autoDetect(false)};
+$('#back1').onclick=()=>{exitLasso();pendingAuto=false;show('home')};
 $('#back2').onclick=()=>{show('adj');layout()};
+
+/* ---------- 囲んで検出（指でなぞって囲む） ----------
+   葉っぱ柄テーブルクロス等、候補四角自体が出ない写真では完全自動が巨大四角を
+   誤検出する。書類のまわりをざっくり囲めば、その内側からGrabCutで切り出せる */
+function exitLasso(){
+ if(!lasso&&!lassoPts.length)return;
+ lasso=false;lassoOn=false;lassoPts=[];
+ $('#lasso').textContent='囲んで検出';
+ $('#adjhint').textContent='丸い点をドラッグして、書類の四隅に合わせます。';
+}
+$('#lasso').onclick=()=>{
+ if(lasso){exitLasso();astat('囲むのをやめました。手動で四隅を合わせてください');draw();return}
+ if(detecting)return;
+ if(!cvReady){astat(cvFailed?'自動検出エンジンを読み込めませんでした。手動で四隅を合わせてください':'自動検出エンジンを読み込み中です。準備ができてから囲んでください');
+  toast(cvFailed?'自動検出エンジンを読み込めませんでした':'自動検出エンジンを読み込み中です');return}
+ pendingAuto=false;lasso=true;lassoOn=false;lassoPts=[];
+ $('#lasso').textContent='キャンセル';
+ $('#adjhint').textContent='書類のまわりを指でなぞって囲んでください。';
+ astat('書類のすぐ外側を、ひと筆で囲んでください');
+ draw();
+};
+function finishLasso(){
+ const poly=lassoPts;
+ const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]);
+ const bw=Math.max(...xs)-Math.min(...xs),bh=Math.max(...ys)-Math.min(...ys);
+ let a=0;for(let i=0;i<poly.length;i++){const p=poly[i],r=poly[(i+1)%poly.length];a+=p[0]*r[1]-r[0]*p[1]}
+ if(poly.length<8||bw<img.width*.08||bh<img.height*.08||Math.abs(a)/2<img.width*img.height*.01){
+  lassoPts=[];astat('囲みが小さすぎます。書類全体のまわりを大きく囲んでください');
+  toast('囲みが小さすぎます。書類全体のまわりを大きく囲んでください');draw();return;
+ }
+ exitLasso();lassoPts=poly;draw();
+ grabDetect(poly);
+}
 
 /* ---------- 四隅の自動検出（OpenCV.js） ---------- */
 function order(p){
@@ -270,9 +321,9 @@ function order(p){
 /* 四角形の採点（改善版 2026-12-29）: 辺のエッジ支持・内外明暗差・角度・縦横比・対辺比・
    内部の文字密度・紙らしさ（明るく低彩度）・面積の好み・画面端張り付き減点・中心寄り */
 function polyArea(q){let a=0;for(let i=0;i<4;i++){const p=q[i],r=q[(i+1)%4];a+=p[0]*r[1]-r[0]*p[1]}return Math.abs(a)/2}
-function scoreQuad(q,W,H,edt,gd,cd){
+function scoreQuad(q,W,H,edt,gd,cd,opt){
  const ar=polyArea(q)/(W*H);
- if(ar<.05||ar>.93)return -1;
+ if(ar<((opt&&opt.minAr)||.05)||ar>((opt&&opt.maxAr)||.93))return -1;
  const sides=[0,1,2,3].map(i=>Math.hypot(q[(i+1)%4][0]-q[i][0],q[(i+1)%4][1]-q[i][1]));
  if(Math.min(...sides)<Math.min(W,H)*.08)return -1;
  let dev=0;
@@ -424,12 +475,12 @@ function refineQuad(q,W,H,edt,gd){
 }
 const sdist=(a,b,p)=>((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))/(Math.hypot(b[0]-a[0],b[1]-a[1])||1);
 const inQuad=(q,p,tol)=>{for(let i=0;i<4;i++)if(sdist(q[i],q[(i+1)%4],p)<-tol)return false;return true};
-function pickBest(cands,W,H,edt,gd,cd){
+function pickBest(cands,W,H,edt,gd,cd,opt){
  const L=[],seen=[];
  for(const q of cands){
   if(seen.some(u=>Math.max(...q.map((p,i)=>Math.max(Math.abs(p[0]-u[i][0]),Math.abs(p[1]-u[i][1]))))<4))continue;
   seen.push(q);
-  const s=scoreQuad(q,W,H,edt,gd,cd);if(s>.2)L.push({s,q,a:polyArea(q)});
+  const s=scoreQuad(q,W,H,edt,gd,cd,opt);if(s>.2)L.push({s,q,a:polyArea(q)});
  }
  if(!L.length)return null;
  L.sort((x,y)=>y.s-x.s);
@@ -474,7 +525,7 @@ function pickBest(cands,W,H,edt,gd,cd){
  const o=demoted?null:L.filter(x=>x.a>cur.a*1.04&&x.a<cur.a*1.4&&x.s>=.98*cur.s&&x.a/(W*H)<.75&&bright(x.q)>=bb-10&&cur.q.every(p=>inQuad(x.q,p,tol))).sort((x,y)=>y.a-x.a)[0];
  const sel=o||cur;
  /* 辺精密化で一回り大きい候補を用紙の辺へスナップ。採点が大きく落ちる場合は元の四角を採用 */
- const rq=refineQuad(sel.q,W,H,edt,gd),rs=scoreQuad(rq,W,H,edt,gd,cd);
+ const rq=refineQuad(sel.q,W,H,edt,gd),rs=scoreQuad(rq,W,H,edt,gd,cd,opt);
  if(rs>=sel.s-.04&&rs>.2){detScore=rs;return rq}
  detScore=sel.s;
  return sel.q;
@@ -617,6 +668,86 @@ function autoDetectInner(quiet,attempt){
  else{astat('自動検出できませんでした。手動で四隅を合わせてください');toast('自動検出できませんでした。手動で四隅を合わせてください')}
 }
 
+/* ---------- 囲んで検出（GrabCutで切り出し） ----------
+   囲んだ多角形の外側を確実な背景、内側を前景候補、重心へ縮めた内側を
+   確実な前景としてマスク初期化する（GC_INIT_WITH_MASK）。
+   GrabCutは重いので長辺640pxに落として実行し、座標を戻す。
+   前景マスクの輪郭から四角候補を作り、既存の採点・辺精密化（pickBest）を通す */
+function grabQuad(poly){
+ const sc=Math.min(1,640/Math.max(img.width,img.height));
+ const c=document.createElement('canvas');c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);
+ c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+ const W=c.width,H=c.height,sp=poly.map(p=>[p[0]*sc,p[1]*sc]);
+ const cen=[sp.reduce((a,p)=>a+p[0],0)/sp.length,sp.reduce((a,p)=>a+p[1],0)/sp.length];
+ const inner=sp.map(p=>[cen[0]+(p[0]-cen[0])*.4,cen[1]+(p[1]-cen[1])*.4]);
+ const inPoly=(q,x,y)=>{let inside=false;
+  for(let i=0,j=q.length-1;i<q.length;j=i++){
+   const xi=q[i][0],yi=q[i][1],xj=q[j][0],yj=q[j][1];
+   if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))inside=!inside;
+  }return inside};
+ const src=cv.imread(c),del=[src];
+ try{
+  const rgb=new cv.Mat(),g=new cv.Mat(),ed=new cv.Mat();
+  del.push(rgb,g,ed);
+  cv.cvtColor(src,rgb,cv.COLOR_RGBA2RGB);
+  cv.cvtColor(src,g,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(g,g,new cv.Size(7,7),0);
+  const md=cv.mean(g)[0],lo=Math.min(60,Math.max(20,.33*md));
+  const k3=cv.Mat.ones(3,3,cv.CV_8U),k5=cv.Mat.ones(5,5,cv.CV_8U);del.push(k3,k5);
+  cv.Canny(g,ed,lo,lo*2.5);cv.dilate(ed,ed,k5);
+  const mask=new cv.Mat(H,W,cv.CV_8UC1,new cv.Scalar(cv.GC_BGD));
+  const bgd=new cv.Mat(),fgd=new cv.Mat();del.push(mask,bgd,fgd);
+  let nFg=0,nPr=0;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+   if(inPoly(inner,x,y)){mask.data[y*W+x]=cv.GC_FGD;nFg++}
+   else if(inPoly(sp,x,y)){mask.data[y*W+x]=cv.GC_PR_FGD;nPr++}
+  }
+  if(nFg<10||nPr<10)return null;
+  /* GrabCutの初期化は乱数依存で結果が揺れるため、シードを固定して再現性を持たせる */
+  if(cv.setRNGSeed)cv.setRNGSeed(2);
+  cv.grabCut(rgb,mask,new cv.Rect(0,0,W,H),bgd,fgd,3,cv.GC_INIT_WITH_MASK);
+  const fg=new cv.Mat(H,W,cv.CV_8UC1,new cv.Scalar(0));
+  const fgc=new cv.Mat();del.push(fg,fgc);
+  let nOut=0;
+  for(let i=0;i<W*H;i++){const v=mask.data[i];
+   if(v===cv.GC_FGD||v===cv.GC_PR_FGD){fg.data[i]=255;nOut++}}
+  if(nOut<W*H*.005)return null;
+  cv.morphologyEx(fg,fgc,cv.MORPH_CLOSE,k5);cv.morphologyEx(fgc,fgc,cv.MORPH_OPEN,k3);
+  const cands=[];
+  [fg,fgc].forEach(m=>{try{quadsFrom(m,W,H,cands,true)}catch(e){console.error(e)}});
+  /* 囲みの外へ大きくはみ出す・囲みに対して小さすぎる候補は除く */
+  let pa=0;for(let i=0;i<sp.length;i++){const p=sp[i],r=sp[(i+1)%sp.length];pa+=p[0]*r[1]-r[0]*p[1]}
+  pa=Math.abs(pa)/2;
+  const xs=sp.map(p=>p[0]),ys=sp.map(p=>p[1]);
+  const bx0=Math.min(...xs),bx1=Math.max(...xs),by0=Math.min(...ys),by1=Math.max(...ys);
+  const mx=(bx1-bx0)*.06+4,my=(by1-by0)*.06+4;
+  const filt=cands.filter(q=>{
+   const a=polyArea(q),cx=(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4,cy=(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4;
+   return a>=pa*.18&&a<=pa*1.15&&cx>=bx0-mx&&cx<=bx1+mx&&cy>=by0-my&&cy<=by1+my;
+  });
+  /* 小さな書類・画面いっぱいの書類でも採点で棄却されないよう面積範囲を広げる */
+  const opt={minAr:Math.max(.008,Math.min(.05,pa/(W*H)*.15)),maxAr:.98};
+  const best=pickBest(filt,W,H,ed.data,g.data,src.data,opt);
+  return best?best.map(p=>[p[0]/sc,p[1]/sc]):null;
+ }finally{del.forEach(m=>{try{m.delete()}catch(e){}})}
+}
+function grabDetect(poly){
+ if(detecting)return;
+ if(!cvReady){lassoPts=[];draw();
+  astat(cvFailed?'自動検出エンジンを読み込めませんでした。手動で四隅を合わせてください':'自動検出エンジンを読み込み中です。準備ができてから囲んでください');
+  toast(cvFailed?'自動検出エンジンを読み込めませんでした':'自動検出エンジンを読み込み中です');return}
+ detecting=true;pendingAuto=false;astat('囲んで検出中…');
+ setTimeout(()=>{
+  let best=null;
+  try{best=grabQuad(poly)}catch(err){console.error(err)}
+  detecting=false;lassoPts=[];
+  if(best){pts=best;touched=true;draw();
+   if(detScore<.4){astat('囲んで検出しましたが自信がありません。丸い点を書類の四隅に合わせてください');toast('四隅に自信がありません。丸い点を書類の四隅に合わせてください')}
+   else astat('囲んで検出しました。ずれていたら丸い点をドラッグしてください')}
+  else{draw();astat('囲んで検出できませんでした。書類のすぐ外側を囲み直すか、手動で四隅を合わせてください');
+   toast('囲んで検出できませんでした。書類のすぐ外側を囲み直してください')}
+ },50);
+}
+
 /* ---------- 縦横比の推定（Zhang & He 法） ---------- */
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
@@ -719,6 +850,7 @@ function tab(after){
 }
 $('#ta').onclick=()=>tab(true);$('#tb').onclick=()=>tab(false);
 $('#go').onclick=()=>{
+ exitLasso();
  if(polyArea(pts)<img.width*img.height*.005){toast('四隅の位置を、書類の四隅に合わせてください');return}
  pts=order(pts);
  /* 凹んだ四角・交差した四角は透視変換が折り返して壊れた画像になるため止める */
