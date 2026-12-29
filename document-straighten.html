@@ -343,8 +343,11 @@ function pickBest(cands,W,H,edt,gd,cd){
  detScore=(o||b).s;
  return(o||b).q;
 }
-/* マスク画像から四角形候補を集める（凸包と輪郭そのものの両方を近似） */
-function quadsFrom(mask,W,H,out){
+/* マスク画像から四角形候補を集める（凸包と輪郭そのものの両方を近似）。
+   subset=true のときは近似が5〜6角形でも、頂点を落とした四角形を候補にする
+   （用紙と領収書が合体した輪郭など、突起を落とすと用紙の四角が残る。
+    全マスクに広げると誤候補が増えるため明るさマスク限定） */
+function quadsFrom(mask,W,H,out,subset){
  const cs=new cv.MatVector(),h=new cv.Mat(),L=[];
  cv.findContours(mask,cs,h,cv.RETR_LIST,cv.CHAIN_APPROX_SIMPLE);
  for(let i=0;i<cs.size();i++){const cn=cs.get(i),a=cv.contourArea(cn);if(a>W*H*.05&&a<W*H*.97)L.push([a,cn]);else cn.delete()}
@@ -356,6 +359,13 @@ function quadsFrom(mask,W,H,out){
    for(const e of[.01,.015,.02,.03,.045,.06]){
     const ap=new cv.Mat();cv.approxPolyDP(src,e*per,true);
     if(ap.rows===4){const d=ap.data32S;out.push(order([[d[0],d[1]],[d[2],d[3]],[d[4],d[5]],[d[6],d[7]]]));found=true}
+    else if(subset&&(ap.rows===5||ap.rows===6)){
+     const d=ap.data32S,pts=[];for(let i=0;i<ap.rows;i++)pts.push([d[i*2],d[i*2+1]]);
+     for(let a=0;a<pts.length;a++)for(let b=a+1;b<pts.length;b++)
+      for(let c=b+1;c<pts.length;c++)for(let f=c+1;f<pts.length;f++)
+       out.push(order([pts[a],pts[b],pts[c],pts[f]]));
+     found=true;
+    }
     ap.delete();if(found)break;
    }
    if(!found&&src===hull){try{const b=cv.RotatedRect.points(cv.minAreaRect(hull));out.push(order(b.map(p=>[p.x,p.y])))}catch(e){}}
@@ -434,8 +444,21 @@ function autoDetect(quiet){
   cv.adaptiveThreshold(g,at,255,cv.ADAPTIVE_THRESH_GAUSSIAN_C,cv.THRESH_BINARY,51,10);
   cv.morphologyEx(at,at,cv.MORPH_CLOSE,k5);cv.morphologyEx(at,at,cv.MORPH_OPEN,k3);
   cv.bitwise_not(at,ati);del.push(at,ati);masks.push(at,ati);
+  /* 明るさマスク: 明るい絨毯の上の白い用紙はエッジ・大津法では背景と融合するが、
+     用紙は画面で最も明るい1割前後に入る。明るさパーセンタイルで切ると候補が出る
+     （2026-12-29 実機写真で衣類を拾う誤検出への対策） */
+  const hist=new Array(256).fill(0);for(const v of g.data)hist[v]++;
+  const pct=q=>{let acc=0;const need=W*H*q/100;for(let i=0;i<256;i++){acc+=hist[i];if(acc>=need)return i}return 255};
+  const bright=[];
+  for(const q of[86,88,90]){
+   const bm=new cv.Mat(),bmm=new cv.Mat();
+   cv.threshold(g,bm,pct(q),255,cv.THRESH_BINARY);
+   cv.morphologyEx(bm,bmm,cv.MORPH_CLOSE,k5);cv.morphologyEx(bmm,bmm,cv.MORPH_OPEN,k3);
+   del.push(bm,bmm);bright.push(bm,bmm);
+  }
   const cands=[];
   masks.forEach(m=>quadsFrom(m,W,H,cands));
+  bright.forEach(m=>quadsFrom(m,W,H,cands,true));
   lineQuads(g,W,H).forEach(q=>cands.push(q));
   const gd=g.data,edt=ed.data;
   best=pickBest(cands,W,H,edt,gd,src.data);
