@@ -77,6 +77,7 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
 <section id="adj" class="full" hidden>
  <div class="stage"><canvas id="adjc"></canvas></div>
  <div class="mu" style="text-align:center">丸い点をドラッグして、書類の四隅に合わせます。</div>
+ <div class="mu" id="astat" style="text-align:center;font-weight:700"></div>
  <div class="row"><button class="btn sub" id="back1"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>選び直す</button><button class="btn sub" id="reset">やり直し</button><button class="btn sub" id="auto">自動検出</button></div>
  <button class="btn" id="go">補正する<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
 </section>
@@ -134,7 +135,8 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
 const $=s=>document.querySelector(s);
 const scr={home:$('#home'),camv:$('#camv'),adj:$('#adj'),res:$('#res'),ocr:$('#ocr')};
 const show=n=>{for(const k in scr)scr[k].hidden=k!==n;document.body.dataset.s=n};
-let detScore=1,img=null,pts=[],base=null,scale=1,drag=-1,cvReady=false,touched=false;
+let detScore=1,img=null,pts=[],base=null,scale=1,drag=-1,cvReady=false,touched=false,pendingAuto=false,cvFailed=false;
+const astat=t=>{const e=$('#astat');if(e)e.textContent=t};
 const A4=Math.SQRT2;
 
 /* ---------- OpenCV.js の読み込み（自動検出用） ---------- */
@@ -142,13 +144,17 @@ const A4=Math.SQRT2;
  const s=document.createElement('script');
  s.src='https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.9.0-release.1/dist/opencv.js';
  s.async=true;
- s.onerror=()=>{clearInterval(t);$('#stat').textContent='自動検出エンジンを読み込めませんでした（手動調整は使えます）'};
+ s.onerror=()=>{clearInterval(t);cvFailed=true;$('#stat').textContent='自動検出エンジンを読み込めませんでした（手動調整は使えます）';if(pendingAuto){pendingAuto=false;astat('自動検出エンジンを読み込めませんでした。手動で四隅を合わせてください')}};
  document.head.appendChild(s);
- let thenCalled=false;
+ let thenCalled=false,waited=0;
  const t=setInterval(()=>{
-  if(!window.cv)return;
-  if(cv.Mat){clearInterval(t);cvReady=true;$('#stat').textContent='自動検出：準備OK';if(img&&!scr.adj.hidden&&!touched)autoDetect(true);return}
-  if(typeof cv.then==='function'&&!thenCalled){thenCalled=true;cv.then(m=>{if(m&&m.then)delete m.then;window.cv=m})}
+  waited+=300;
+  if(window.cv&&cv.Mat){clearInterval(t);cvReady=true;$('#stat').textContent='自動検出：準備OK';
+   if(pendingAuto&&img&&!scr.adj.hidden){if(!touched)setTimeout(()=>autoDetect(true),50);else{pendingAuto=false;astat('手動調整済みのため自動検出は実行していません（「自動検出」ボタンで実行できます）')}}
+   return}
+  if(window.cv&&typeof cv.then==='function'&&!thenCalled){thenCalled=true;cv.then(m=>{if(m&&m.then)delete m.then;window.cv=m}).catch(()=>{})}
+  if(waited>=45000){clearInterval(t);cvFailed=true;$('#stat').textContent='自動検出エンジンの読み込みに時間がかかっています（手動調整は使えます）';
+   if(pendingAuto){pendingAuto=false;astat('自動検出エンジンを読み込めませんでした。通信環境を確認するか、手動で四隅を合わせてください')}}
  },300);
 })();
 
@@ -164,7 +170,12 @@ function load(file){
   const W=img.width,H=img.height,mx=W*.1,my=H*.1;
   pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];
   show('adj');layout();
-  if(cvReady)autoDetect(true);
+  /* 初期四角（各辺10%インセット）は仮表示。検出が終わるまでその旨を明示し、
+     エンジン未準備なら保留して準備完了時に自動実行する（無言で仮四角が残るのを防ぐ） */
+  pendingAuto=true;
+  if(cvReady){astat('自動検出中…');setTimeout(()=>autoDetect(true),50)}
+  else if(cvFailed){pendingAuto=false;astat('自動検出エンジンを読み込めませんでした。手動で四隅を合わせてください')}
+  else astat('自動検出エンジンを読み込み中…（四角は仮表示です）');
  };
  im.src=URL.createObjectURL(file);
 }
@@ -242,7 +253,7 @@ ac.onpointermove=e=>{
  pts[drag]=[Math.max(0,Math.min(img.width,q[0])),Math.max(0,Math.min(img.height,q[1]))];draw();
 };
 ac.onpointerup=ac.onpointercancel=()=>{drag=-1;draw()};
-$('#reset').onclick=()=>{const W=img.width,H=img.height,mx=W*.1,my=H*.1;pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];draw()};
+$('#reset').onclick=()=>{const W=img.width,H=img.height,mx=W*.1,my=H*.1;pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];pendingAuto=false;astat('初期位置に戻しました。手動で四隅を合わせてください');draw()};
 $('#auto').onclick=()=>autoDetect(false);
 $('#back1').onclick=()=>{show('home')};
 $('#back2').onclick=()=>{show('adj');layout()};
@@ -417,9 +428,12 @@ function lineQuads(g,W,H){
  e.delete();ls.delete();
  return out;
 }
-function autoDetect(quiet){
- if(!cvReady){if(!quiet)alert('自動検出エンジンがまだ読み込まれていません。手動で四隅を合わせてください。');return}
- const sc=Math.min(1,800/Math.max(img.width,img.height));
+function autoDetect(quiet,attempt){
+ attempt=attempt||0;
+ if(!cvReady){pendingAuto=true;astat(cvFailed?'自動検出エンジンを読み込めませんでした。手動で四隅を合わせてください':'自動検出エンジンを読み込み中…（四角は仮表示です）');
+  if(!quiet)toast(cvFailed?'自動検出エンジンを読み込めませんでした。手動で四隅を合わせてください':'自動検出エンジンを読み込み中です。準備ができたら自動で検出します');return}
+ pendingAuto=false;astat('自動検出中…');
+ const sc=Math.min(1,(attempt?1100:800)/Math.max(img.width,img.height));
  const c=document.createElement('canvas');c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);
  c.getContext('2d').drawImage(img,0,0,c.width,c.height);
  const src=cv.imread(c),g=new cv.Mat(),del=[src,g];
@@ -464,8 +478,11 @@ function autoDetect(quiet){
   best=pickBest(cands,W,H,edt,gd,src.data);
  }catch(err){console.error(err)}
  del.forEach(m=>{try{m.delete()}catch(e){}});
- if(best){pts=best.map(p=>[p[0]/sc,p[1]/sc]);draw();if(detScore<.4)toast('四隅に自信がありません。丸い点を書類の四隅に合わせてください')}
- else if(!quiet)alert('書類の四隅を検出できませんでした。手動で調整してください。');
+ if(best){pts=best.map(p=>[p[0]/sc,p[1]/sc]);draw();
+  if(detScore<.4){astat('自動検出の自信がありません。丸い点を書類の四隅に合わせてください');toast('四隅に自信がありません。丸い点を書類の四隅に合わせてください')}
+  else astat('自動検出しました。ずれていたら丸い点をドラッグしてください')}
+ else if(attempt<1){astat('自動検出中…（再試行）');setTimeout(()=>autoDetect(quiet,attempt+1),300)}
+ else{astat('自動検出できませんでした。手動で四隅を合わせてください');toast('自動検出できませんでした。手動で四隅を合わせてください')}
 }
 
 /* ---------- 縦横比の推定（Zhang & He 法） ---------- */
