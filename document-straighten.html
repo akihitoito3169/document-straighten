@@ -340,6 +340,88 @@ function scoreQuad(q,W,H,edt,gd,cd){
 }
 /* 一番点数の高い候補を選ぶ。外側候補への乗り換えは「少しだけ大きく・ほぼ同点・巨大でない」場合のみ
    （旧版は点数8割の巨大候補へ乗り換えて画面全体を掴む誤検出があった） */
+/* 選ばれた四角の辺精密化: 候補は凸包・膨張・直線交点由来で一回り大きく出ることがある
+   （実機例: 黒PC上の白用紙で上辺がPCの上端まで伸び、上2隅が用紙外へはみ出した。
+    正解候補も存在したが、はみ出し候補は辺支持・角度で僅かに高得点だった）。
+   各辺について法線方向の明るさプロファイルを走査し、「内側が内部の明るさに近く、
+   外側と明暗差があり、エッジが立つ」位置へ辺の直線を内側へスナップする。
+   外側への拡大はしない（候補生成は膨らむ方向に誤るため）。証拠が弱い・
+   サンプル間で位置がばらつく辺は動かさない */
+function refineQuad(q,W,H,edt,gd){
+ const med=a=>{const s=[...a].sort((x,y)=>x-y);return s.length?s[s.length>>1]:0};
+ const at=(x,y)=>{const xi=Math.round(x),yi=Math.round(y);
+  return(xi>=0&&yi>=0&&xi<W&&yi<H)?gd[yi*W+xi]:null};
+ const cen=[(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4,(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4];
+ const inv=[];
+ for(let iu=1;iu<10;iu++)for(let iv=1;iv<10;iv++){
+  const u=iu/10,v=iv/10;
+  const s=at(q[0][0]*(1-u)*(1-v)+q[1][0]*u*(1-v)+q[2][0]*u*v+q[3][0]*(1-u)*v,
+             q[0][1]*(1-u)*(1-v)+q[1][1]*u*(1-v)+q[2][1]*u*v+q[3][1]*(1-u)*v);
+  if(s!==null)inv.push(s);
+ }
+ if(!inv.length)return q;
+ const bint=med(inv),ext=[];
+ const nrm=i=>{const a=q[i],b=q[(i+1)%4],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1;
+  let nx=-dy/len,ny=dx/len;
+  if((cen[0]-(a[0]+b[0])/2)*nx+(cen[1]-(a[1]+b[1])/2)*ny<0){nx=-nx;ny=-ny}
+  return[a,b,dx,dy,nx,ny]};
+ for(let i=0;i<4;i++){const[a,b,dx,dy,nx,ny]=nrm(i);
+  for(let j=0;j<17;j++){const t=.1+.8*j/16;
+   const s=at(a[0]+dx*t-nx*Math.max(8,Math.min(W,H)*.02),a[1]+dy*t-ny*Math.max(8,Math.min(W,H)*.02));
+   if(s!==null)ext.push(s)}}
+ const pol=bint>=(ext.length?med(ext):bint)?1:-1;
+ const R=Math.max(12,Math.round(Math.min(W,H)*.09)),lines=[];
+ for(let i=0;i<4;i++){
+  const[a,b,dx,dy,nx,ny]=nrm(i),ts=[],offs=[],gains=[];
+  const prof=(bx,by,s)=>{
+   const gin=at(bx+nx*(s+5),by+ny*(s+5)),gout=at(bx+nx*(s-5),by+ny*(s-5));
+   if(gin===null||gout===null)return null;
+   let sup=0;
+   for(let o=-2;o<=2;o++){const xi=Math.round(bx+nx*(s+o)),yi=Math.round(by+ny*(s+o));
+    if(xi>=0&&yi>=0&&xi<W&&yi<H&&edt[yi*W+xi]){sup=1;break}}
+   return pol*(gin-gout)/60+.5*sup-Math.abs(gin-bint)/90-Math.abs(s)/R*.12;
+  };
+  for(let j=0;j<20;j++){
+   const t=.12+.76*j/19,bx=a[0]+dx*t,by=a[1]+dy*t;
+   let bs=-1e9,bo=0;
+   for(let s=-R;s<=R;s++){const v=prof(bx,by,s);if(v!==null&&v>bs){bs=v;bo=s}}
+   const v0=prof(bx,by,0);
+   ts.push(t-.5);offs.push(bo);gains.push(bs-(v0===null?bs:v0));
+  }
+  /* オフセットの直線フィット s=A+B*(t-.5)（外れ値に強い反復重み付け） */
+  let A=med(offs),B=0;
+  for(let k=0;k<3;k++){
+   let sw=0,sx=0,sy=0,sxx=0,sxy=0;
+   const res=offs.map((o,j)=>o-(A+B*ts[j])),mad=med(res.map(Math.abs))+1e-6;
+   for(let j=0;j<20;j++){const w=1/(1+Math.pow(res[j]/(3*mad+2),2));
+    sw+=w;sx+=w*ts[j];sy+=w*offs[j];sxx+=w*ts[j]*ts[j];sxy+=w*ts[j]*offs[j]}
+   const det=sw*sxx-sx*sx;if(Math.abs(det)<1e-9)break;
+   A=(sy*sxx-sx*sxy)/det;B=(sw*sxy-sx*sy)/det;
+  }
+  const resid=med(offs.map((o,j)=>Math.abs(o-(A+B*ts[j]))));
+  /* 証拠が弱い・ばらつく・外側へ広がる辺は動かさない（内側スナップ専用、-4pxまで許容） */
+  if(med(gains)<.35||resid>6||A-Math.abs(B)/2<-4){A=0;B=0}
+  A=Math.max(-R,Math.min(R,A));B=Math.max(-R*1.6,Math.min(R*1.6,B));
+  lines.push([[a[0]+nx*(A-B/2),a[1]+ny*(A-B/2)],[b[0]+nx*(A+B/2),b[1]+ny*(A+B/2)]]);
+ }
+ const inter=(l1,l2)=>{
+  const[p,r]=[l1[0],[l1[1][0]-l1[0][0],l1[1][1]-l1[0][1]]];
+  const u=[l2[1][0]-l2[0][0],l2[1][1]-l2[0][1]],den=r[0]*u[1]-r[1]*u[0];
+  if(Math.abs(den)<1e-6)return null;
+  const t=((l2[0][0]-p[0])*u[1]-(l2[0][1]-p[1])*u[0])/den;
+  return[p[0]+r[0]*t,p[1]+r[1]*t];
+ };
+ const nq=[];
+ for(let i=0;i<4;i++){const c=inter(lines[(i+3)%4],lines[i]);if(!c)return q;nq.push(c)}
+ const moves=nq.map((p,i)=>Math.hypot(p[0]-q[i][0],p[1]-q[i][1]));
+ const cross=[0,1,2,3].map(i=>{
+  const u=[nq[(i+1)%4][0]-nq[i][0],nq[(i+1)%4][1]-nq[i][1]];
+  const v=[nq[(i+2)%4][0]-nq[(i+1)%4][0],nq[(i+2)%4][1]-nq[(i+1)%4][1]];
+  return u[0]*v[1]-u[1]*v[0]});
+ const ar=polyArea(nq)/Math.max(1,polyArea(q));
+ if(Math.max(...moves)>R*1.8||ar<.7||ar>1.3||!(cross.every(c=>c>0)||cross.every(c=>c<0)))return q;
+ return nq;
+}
 const sdist=(a,b,p)=>((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))/(Math.hypot(b[0]-a[0],b[1]-a[1])||1);
 const inQuad=(q,p,tol)=>{for(let i=0;i<4;i++)if(sdist(q[i],q[(i+1)%4],p)<-tol)return false;return true};
 function pickBest(cands,W,H,edt,gd,cd){
@@ -390,8 +472,12 @@ function pickBest(cands,W,H,edt,gd,cd){
  /* 内側優先が働いた場合は外側へ乗り換え戻さない。乗り換え先の明るさ条件も
     「同じ用紙の少し大きい四角なら内部平均はほぼ変わらない」として-25から-10に厳格化 */
  const o=demoted?null:L.filter(x=>x.a>cur.a*1.04&&x.a<cur.a*1.4&&x.s>=.98*cur.s&&x.a/(W*H)<.75&&bright(x.q)>=bb-10&&cur.q.every(p=>inQuad(x.q,p,tol))).sort((x,y)=>y.a-x.a)[0];
- detScore=(o||cur).s;
- return(o||cur).q;
+ const sel=o||cur;
+ /* 辺精密化で一回り大きい候補を用紙の辺へスナップ。採点が大きく落ちる場合は元の四角を採用 */
+ const rq=refineQuad(sel.q,W,H,edt,gd),rs=scoreQuad(rq,W,H,edt,gd,cd);
+ if(rs>=sel.s-.04&&rs>.2){detScore=rs;return rq}
+ detScore=sel.s;
+ return sel.q;
 }
 /* マスク画像から四角形候補を集める（凸包と輪郭そのものの両方を近似）。
    subset=true のときは近似が5〜6角形でも、頂点を落とした四角形を候補にする
