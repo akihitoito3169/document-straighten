@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>書類まっすぐ補正</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0b63e5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="書類補正">
+<style>
+:root{color-scheme:light;--bg:#f3f5f9;--card:#fbfcfe;--tx:#1b2330;--mu:#5d6979;--pr:#0b63e5;--soft:#e3edfd;--bd:#d9dfe9;--pv:#e8ecf3}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:20px;text-align:center;margin:8px 0 16px}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:15px;font-size:17px;font-weight:700;background:var(--pr);color:#fff;margin:10px 0;cursor:pointer;text-align:center}
+.btn.sub{background:var(--soft);color:var(--pr)}
+.row{display:flex;gap:8px}.row .btn{margin:10px 0}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 14px;margin:10px 0}
+.mu{color:var(--mu);font-size:13px}
+canvas{display:block;width:100%;border-radius:10px;background:var(--pv)}
+#adjc{touch-action:none}
+.opt{display:flex;align-items:center;gap:10px;padding:8px 0}
+.sl{display:flex;align-items:center;gap:8px;padding:4px 0}.sl span:first-child{width:6.8em;white-space:nowrap}.sl input{flex:1}.sl b{width:40px;text-align:right;font-weight:400}
+#stat{text-align:center;min-height:20px}
+body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1{display:none}
+.full:not([hidden]){display:flex;flex-direction:column;gap:8px;height:calc(100vh - 32px);height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+.full .stage{flex:1 1 0;min-height:0;background:var(--pv);border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.full .stage canvas{border-radius:0}
+#res .stage canvas{width:100%;height:100%;object-fit:contain}
+#camv .stage{background:#000}
+.full .btn{margin:0;padding:12px;font-size:16px}
+.full .row{flex:0 0 auto;gap:8px}.full .row .btn{margin:0;flex:1}
+.full .mu{flex:0 0 auto}
+.full .card{margin:0;padding:8px 12px;flex:0 0 auto}
+.full .sl{padding:1px 0}
+.seg{display:flex;gap:6px;flex:0 0 auto}
+.seg label{flex:1;position:relative}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg span{display:block;text-align:center;padding:9px 2px;border-radius:10px;background:var(--soft);color:var(--pr);font-weight:700;font-size:14px;border:2px solid transparent}
+.seg input:checked+span{background:#fff;border-color:var(--pr)}
+.btn{display:flex;align-items:center;justify-content:center;gap:6px}
+.btn .ic{width:1.15em;height:1.15em;flex:none}
+.ptabs{display:flex;flex:0 0 auto;border-bottom:1px solid var(--bd)}
+.ptabs button{flex:1;border:0;background:none;padding:8px 4px;font:inherit;font-weight:700;font-size:15px;color:var(--mu);border-bottom:3px solid transparent;cursor:pointer}
+.ptabs button.on{color:var(--pr);border-bottom-color:var(--pr)}
+.panel{flex:0 0 auto;min-height:132px}
+.pn{display:flex;flex-direction:column;gap:8px}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom));background:#1b2330;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:9;max-width:90%;text-align:center}
+#otext{flex:1 1 0;min-height:0;width:100%;resize:none;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:16px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;padding:10px}
+#ocr .row .btn{padding:12px 4px;font-size:15px}
+#adj .row .btn{padding:12px 4px;font-size:15px;white-space:nowrap;gap:4px}
+#adj .row .btn .ic{width:1em;height:1em}
+.ov{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column;gap:10px;padding:16px;align-items:center}
+.ov img{flex:1;min-height:0;max-width:100%;object-fit:contain;-webkit-touch-callout:default}
+.ov .btn{width:100%;margin:0}
+</style></head><body><main>
+<h1>書類まっすぐ補正</h1>
+
+<section id="home">
+ <div class="card" style="text-align:center">斜めに撮った書類を、本来の縦横比でまっすぐ・読みやすく補正します。</div>
+ <label class="btn" id="cam">📷 カメラで撮影<input type="file" accept="image/*" capture="environment" id="f1" hidden></label>
+ <label class="btn sub">🖼 写真を選択<input type="file" accept="image/*" id="f2" hidden></label>
+ <div id="camfail" class="card" hidden><div id="camfail-msg"></div><label class="btn sub" style="margin:8px 0 0">📷 端末のカメラアプリで撮影<input type="file" accept="image/*" capture="environment" id="f3" hidden></label></div>
+ <button class="btn sub" id="inst" hidden>📲 端末にアプリとして追加</button>
+ <div class="card" id="iosinst" hidden><b>iPhoneで端末に追加する</b><div class="mu" style="margin-top:4px">Safariでこのページを開き、画面下の共有ボタン（四角に↑）を押して「ホーム画面に追加」を選びます。追加すると、アイコンから開けて、ネットがなくても使えます。</div></div>
+ <div class="mu" id="stat">自動検出エンジンを読み込み中…</div>
+</section>
+
+<section id="camv" class="full" hidden>
+ <div class="stage"><video id="vid" playsinline muted autoplay style="width:100%;height:100%;object-fit:contain"></video></div>
+ <div class="mu" style="text-align:center">書類全体が画面に入るように撮影してください。</div>
+ <div class="row"><button class="btn sub" id="camx">キャンセル</button><button class="btn" id="shot">● 撮影</button></div>
+</section>
+
+<section id="adj" class="full" hidden>
+ <div class="stage"><canvas id="adjc"></canvas></div>
+ <div class="mu" style="text-align:center">丸い点をドラッグして、書類の四隅に合わせます。</div>
+ <div class="row"><button class="btn sub" id="back1"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>選び直す</button><button class="btn sub" id="reset">やり直し</button><button class="btn sub" id="auto">自動検出</button></div>
+ <button class="btn" id="go">補正する<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
+</section>
+
+<section id="res" class="full" hidden>
+ <div class="row"><button class="btn sub" id="tb">補正前</button><button class="btn" id="ta">補正後</button></div>
+ <div class="stage"><canvas id="orig" hidden></canvas><canvas id="out"></canvas></div>
+ <div class="ptabs" id="ptabs"><button data-p="ar" class="on">縦横比</button><button data-p="ql">画質</button><button data-p="ou">出力</button><button data-p="tx">文字</button></div>
+ <div class="panel">
+  <div class="pn" data-p="ar">
+   <div class="mu">縦横比<span id="arinfo"></span></div>
+   <div class="seg">
+    <label><input type="radio" name="ar" value="auto" checked><span>自動</span></label>
+    <label><input type="radio" name="ar" value="a4v"><span>A4縦</span></label>
+    <label><input type="radio" name="ar" value="a4h"><span>A4横</span></label>
+    <label><input type="radio" name="ar" value="free"><span>平均</span></label>
+   </div>
+  </div>
+  <div class="pn" data-p="ql" hidden>
+   <div class="card">
+    <div class="sl"><span>明るさ</span><input type="range" id="br" min="-100" max="100" value="5"><b id="brv"></b></div>
+    <div class="sl"><span>コントラスト</span><input type="range" id="co" min="-100" max="100" value="15"><b id="cov"></b></div>
+    <div class="sl"><span>シャープネス</span><input type="range" id="sh" min="0" max="100" value="25"><b id="shv"></b></div>
+   </div>
+  </div>
+  <div class="pn" data-p="ou" hidden>
+   <div class="seg">
+    <label><input type="radio" name="cm" value="color" checked><span>カラー</span></label>
+    <label><input type="radio" name="cm" value="gray"><span>グレー</span></label>
+    <label><input type="radio" name="cm" value="bw"><span>白黒</span></label>
+   </div>
+   <div class="sl" id="bwrow" hidden><span>文字の濃さ</span><input type="range" id="bw" min="0" max="100" value="50"><b id="bwv"></b></div>
+   <div class="seg">
+    <label><input type="radio" name="fmt" value="jpg" checked><span>JPEG画像</span></label>
+    <label><input type="radio" name="fmt" value="pdf"><span>PDF</span></label>
+   </div>
+  </div>
+  <div class="pn" data-p="tx" hidden>
+   <div class="mu">補正した画像から文字を読み取ります。白黒にすると読み取りやすくなります。初回のみ日本語データ（十数MB）をダウンロードします。</div>
+   <button class="btn" id="ocrgo">文字を抽出する</button>
+  </div>
+ </div>
+ <div class="row"><button class="btn sub" id="back2"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>戻る</button><button class="btn sub" id="save"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>保存</button><button class="btn" id="share"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7M12 15V4M8 8l4-4 4 4"/></svg>共有</button></div>
+</section>
+
+<section id="ocr" class="full" hidden>
+ <div class="mu" id="ostat"></div>
+ <progress id="opg" max="1" value="0" hidden style="width:100%"></progress>
+ <textarea id="otext" placeholder="ここに読み取った文字が出ます"></textarea>
+ <div class="row"><button class="btn sub" id="ob">戻る</button><button class="btn sub" id="ocp">コピー</button><button class="btn sub" id="osv">保存</button><button class="btn" id="osh">共有</button></div>
+</section>
+</main>
+<div id="toast" hidden></div>
+<script>
+const $=s=>document.querySelector(s);
+const scr={home:$('#home'),camv:$('#camv'),adj:$('#adj'),res:$('#res'),ocr:$('#ocr')};
+const show=n=>{for(const k in scr)scr[k].hidden=k!==n;document.body.dataset.s=n};
+let detScore=1,img=null,pts=[],base=null,scale=1,drag=-1,cvReady=false,touched=false;
+const A4=Math.SQRT2;
+
+/* ---------- OpenCV.js の読み込み（自動検出用） ---------- */
+(function(){
+ const s=document.createElement('script');
+ s.src='https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.9.0-release.1/dist/opencv.js';
+ s.async=true;
+ s.onerror=()=>{clearInterval(t);$('#stat').textContent='自動検出エンジンを読み込めませんでした（手動調整は使えます）'};
+ document.head.appendChild(s);
+ let thenCalled=false;
+ const t=setInterval(()=>{
+  if(!window.cv)return;
+  if(cv.Mat){clearInterval(t);cvReady=true;$('#stat').textContent='自動検出：準備OK';if(img&&!scr.adj.hidden&&!touched)autoDetect(true);return}
+  if(typeof cv.then==='function'&&!thenCalled){thenCalled=true;cv.then(m=>{if(m&&m.then)delete m.then;window.cv=m})}
+ },300);
+})();
+
+/* ---------- 画像の読み込み ---------- */
+function load(file){
+ if(!file)return;
+ const im=new Image();
+ im.onerror=()=>toast('画像を読み込めませんでした。別の写真でお試しください');
+ im.onload=()=>{
+  touched=false;
+  const m=3000,k=Math.min(1,m/Math.max(im.width,im.height));
+  if(k<1){const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);img=c}else img=im;
+  const W=img.width,H=img.height,mx=W*.1,my=H*.1;
+  pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];
+  show('adj');layout();
+  if(cvReady)autoDetect(true);
+ };
+ im.src=URL.createObjectURL(file);
+}
+const pick=e=>{const f=e.target.files[0];e.target.value='';load(f)};
+$('#f1').onchange=pick;
+$('#f2').onchange=pick;
+
+/* ---------- アプリ内カメラ（非対応時は端末のカメラ入力へ） ---------- */
+let stream=null;
+function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
+$('#cam').onclick=async e=>{
+ $('#camfail').hidden=true;
+ /* iPhone・LINE等のアプリ内ブラウザ・非対応環境は、labelの既定動作で端末のカメラ入力を直接開く。
+    隠しinputへのプログラム的click()はLINE内ブラウザで無反応になることがあるため使わない */
+ if(IOS||INAPP||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return;
+ e.preventDefault();
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:4096},height:{ideal:2160}},audio:false});
+  $('#vid').srcObject=stream;show('camv');
+  try{await $('#vid').play()}catch(e){}
+ }catch(e){
+  const m={NotAllowedError:'カメラの使用が許可されていません。アドレスバー左のアイコンからサイトの設定を開き、カメラを許可してください。',NotFoundError:'カメラが見つかりません。',NotReadableError:'カメラを他のアプリが使っています。'}[e.name]||'アプリ内でカメラを起動できませんでした。';
+  $('#camfail-msg').textContent=m;$('#camfail').hidden=false;
+ }
+};
+$('#f3').onchange=pick;
+$('#camx').onclick=()=>{stopCam();show('home')};
+$('#shot').onclick=()=>{
+ const v=$('#vid');if(!v.videoWidth)return;
+ const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
+ c.getContext('2d').drawImage(v,0,0);
+ stopCam();c.toBlob(b=>load(b),'image/jpeg',.95);
+};
+
+/* ---------- 範囲調整キャンバス ---------- */
+const ac=$('#adjc'),ax=ac.getContext('2d');
+function layout(){
+ const v=ac.parentElement,w=v.clientWidth||320,h=v.clientHeight||400;
+ const dpr=window.devicePixelRatio||1;
+ scale=Math.min(w/img.width,h/img.height);
+ const cw=img.width*scale,ch=img.height*scale;
+ ac.style.width=cw+'px';ac.style.height=ch+'px';
+ ac.width=Math.round(cw*dpr);ac.height=Math.round(ch*dpr);
+ draw();
+}
+function draw(){
+ const k=ac.width/img.width;
+ ax.setTransform(1,0,0,1,0,0);
+ ax.drawImage(img,0,0,ac.width,ac.height);
+ ax.beginPath();pts.forEach((p,i)=>i?ax.lineTo(p[0]*k,p[1]*k):ax.moveTo(p[0]*k,p[1]*k));ax.closePath();
+ ax.fillStyle='rgba(11,99,229,.15)';ax.fill();
+ ax.lineWidth=2.5*(window.devicePixelRatio||1);ax.strokeStyle='#0b63e5';ax.stroke();
+ pts.forEach(p=>{ax.beginPath();ax.arc(p[0]*k,p[1]*k,11*(window.devicePixelRatio||1),0,7);ax.fillStyle='#fff';ax.fill();ax.stroke()});
+ if(drag>=0){
+  const d=window.devicePixelRatio||1,R=60*d,z=3,p=pts[drag];
+  const cx=(p[0]*k<ac.width/2)?ac.width-R-8*d:R+8*d,cy=R+8*d,sr=R/(k*z);
+  ax.save();ax.beginPath();ax.arc(cx,cy,R,0,7);ax.clip();
+  ax.fillStyle='#000';ax.fillRect(cx-R,cy-R,R*2,R*2);
+  ax.drawImage(img,p[0]-sr,p[1]-sr,sr*2,sr*2,cx-R,cy-R,R*2,R*2);
+  ax.restore();
+  ax.lineWidth=2*d;ax.strokeStyle='#fff';ax.beginPath();ax.arc(cx,cy,R,0,7);ax.stroke();
+  ax.lineWidth=1.5*d;ax.strokeStyle='#0b63e5';ax.beginPath();
+  ax.moveTo(cx-R/2,cy);ax.lineTo(cx+R/2,cy);ax.moveTo(cx,cy-R/2);ax.lineTo(cx,cy+R/2);ax.stroke();
+ }
+}
+window.addEventListener('resize',()=>{if(!scr.adj.hidden)layout()});
+function evpt(e){const r=ac.getBoundingClientRect();return[(e.clientX-r.left)/scale,(e.clientY-r.top)/scale]}
+ac.onpointerdown=e=>{
+ const q=evpt(e);let bi=-1,bd=40/scale;
+ pts.forEach((p,i)=>{const d=Math.hypot(p[0]-q[0],p[1]-q[1]);if(d<bd){bd=d;bi=i}});
+ drag=bi;if(bi>=0){touched=true;ac.setPointerCapture(e.pointerId);draw()}
+};
+ac.onpointermove=e=>{
+ if(drag<0)return;const q=evpt(e);
+ pts[drag]=[Math.max(0,Math.min(img.width,q[0])),Math.max(0,Math.min(img.height,q[1]))];draw();
+};
+ac.onpointerup=ac.onpointercancel=()=>{drag=-1;draw()};
+$('#reset').onclick=()=>{const W=img.width,H=img.height,mx=W*.1,my=H*.1;pts=[[mx,my],[W-mx,my],[W-mx,H-my],[mx,H-my]];draw()};
+$('#auto').onclick=()=>autoDetect(false);
+$('#back1').onclick=()=>{show('home')};
+$('#back2').onclick=()=>{show('adj');layout()};
+
+/* ---------- 四隅の自動検出（OpenCV.js） ---------- */
+function order(p){
+ const cx=p.reduce((a,q)=>a+q[0],0)/4,cy=p.reduce((a,q)=>a+q[1],0)/4;
+ const q=[...p].sort((a,b)=>Math.atan2(a[1]-cy,a[0]-cx)-Math.atan2(b[1]-cy,b[0]-cx));
+ let k=0,m=Infinity;q.forEach((v,i)=>{const t=v[0]+v[1];if(t<m){m=t;k=i}});
+ return[q[k],q[(k+1)%4],q[(k+2)%4],q[(k+3)%4]];
+}
+/* 四角形の採点（改善版 2026-12-29）: 辺のエッジ支持・内外明暗差・角度・縦横比・対辺比・
+   内部の文字密度・紙らしさ（明るく低彩度）・面積の好み・画面端張り付き減点・中心寄り */
+function polyArea(q){let a=0;for(let i=0;i<4;i++){const p=q[i],r=q[(i+1)%4];a+=p[0]*r[1]-r[0]*p[1]}return Math.abs(a)/2}
+function scoreQuad(q,W,H,edt,gd,cd){
+ const ar=polyArea(q)/(W*H);
+ if(ar<.05||ar>.93)return -1;
+ const sides=[0,1,2,3].map(i=>Math.hypot(q[(i+1)%4][0]-q[i][0],q[(i+1)%4][1]-q[i][1]));
+ if(Math.min(...sides)<Math.min(W,H)*.08)return -1;
+ let dev=0;
+ for(let i=0;i<4;i++){
+  const p=q[(i+3)%4],c=q[i],n=q[(i+1)%4],v1=[p[0]-c[0],p[1]-c[1]],v2=[n[0]-c[0],n[1]-c[1]];
+  const l=Math.hypot(...v1)*Math.hypot(...v2);if(l<1)return -1;
+  const ang=Math.acos(Math.max(-1,Math.min(1,(v1[0]*v2[0]+v1[1]*v2[1])/l)))*180/Math.PI;
+  if(ang<30||ang>150)return -1;dev+=Math.abs(ang-90);
+ }
+ const angS=Math.max(0,1-dev/4/40);
+ const s02=(sides[0]+sides[2])/2,s13=(sides[1]+sides[3])/2;
+ const ratio=Math.max(s02,s13)/Math.max(1,Math.min(s02,s13));
+ const aspS=ratio<=2?1:Math.max(0,1-(ratio-2)/1.5);
+ const opp=Math.min(sides[0],sides[2])/Math.max(sides[0],sides[2])*Math.min(sides[1],sides[3])/Math.max(sides[1],sides[3]);
+ const sup=[],cons=[];
+ for(let i=0;i<4;i++){
+  const a0=q[i],b0=q[(i+1)%4],dx=b0[0]-a0[0],dy=b0[1]-a0[1],len=Math.hypot(dx,dy);
+  const nx=-dy/len,ny=dx/len;let hit=0;const ds=[];
+  for(let j=0;j<40;j++){
+   const t=.05+.9*j/39,x=a0[0]+dx*t,y=a0[1]+dy*t;let found=0;
+   for(let off=-3;off<=3;off++){const xi=Math.round(x+nx*off),yi=Math.round(y+ny*off);
+    if(xi>=0&&yi>=0&&xi<W&&yi<H&&edt[yi*W+xi]){found=1;break}}
+   hit+=found;
+   const xa=Math.round(x+nx*8),ya=Math.round(y+ny*8),xo=Math.round(x-nx*8),yo=Math.round(y-ny*8);
+   if(xa>=0&&ya>=0&&xa<W&&ya<H&&xo>=0&&yo>=0&&xo<W&&yo<H)ds.push(Math.abs(gd[ya*W+xa]-gd[yo*W+xo]));
+  }
+  sup.push(hit/40);ds.sort((a,b)=>a-b);
+  cons.push(ds.length?Math.min(1,ds[ds.length>>1]/35):0);
+ }
+ const sm=(sup[0]+sup[1]+sup[2]+sup[3])/4,smin=Math.min(...sup);
+ const con=(cons[0]+cons[1]+cons[2]+cons[3])/4;
+ /* 内部のエッジ密度（文字・模様） */
+ let dens=0,dn=0;
+ for(let iu=1;iu<16;iu++)for(let iv=1;iv<16;iv++){
+  const u=iu/16,v=iv/16;
+  const x=q[0][0]*(1-u)*(1-v)+q[1][0]*u*(1-v)+q[2][0]*u*v+q[3][0]*(1-u)*v;
+  const y=q[0][1]*(1-u)*(1-v)+q[1][1]*u*(1-v)+q[2][1]*u*v+q[3][1]*(1-u)*v;
+  const xi=Math.round(x),yi=Math.round(y);
+  if(xi>=0&&yi>=0&&xi<W&&yi<H){dn++;if(edt[yi*W+xi])dens++}
+ }
+ dens=dn?dens/dn:0;
+ const densS=dens<.25?Math.min(1,dens/.04):Math.max(.4,1-(dens-.25));
+ /* 紙らしさ: 内部が明るく低彩度 */
+ let paperS=.6;
+ if(cd){let br=0,sat=0,nn=0;
+  for(let iu=1;iu<10;iu++)for(let iv=1;iv<10;iv++){
+   const u=iu/10,v=iv/10;
+   const x=q[0][0]*(1-u)*(1-v)+q[1][0]*u*(1-v)+q[2][0]*u*v+q[3][0]*(1-u)*v;
+   const y=q[0][1]*(1-u)*(1-v)+q[1][1]*u*(1-v)+q[2][1]*u*v+q[3][1]*(1-u)*v;
+   const xi=Math.round(x),yi=Math.round(y);
+   if(xi>=0&&yi>=0&&xi<W&&yi<H){const k=(yi*W+xi)*4;
+    br+=(cd[k]+cd[k+1]+cd[k+2])/3;
+    sat+=Math.max(cd[k],cd[k+1],cd[k+2])-Math.min(cd[k],cd[k+1],cd[k+2]);nn++}
+  }
+  if(nn)paperS=Math.max(.25,Math.min(1,.35+.65*(br/nn/255)-.8*(sat/nn/255)));
+ }
+ /* 面積の好み: .15〜.6 が最良、巨大四角は強く減点（旧版は大きいほど加点で誤検出の主因） */
+ const areaS=ar<.15?.45+.55*(ar/.15):ar<=.6?1:Math.max(.25,1-(ar-.6)/.33*.75);
+ const m=.015*Math.min(W,H);let touch=0;
+ for(const[x,y]of q)if(x<m||y<m||x>W-m||y>H-m)touch++;
+ const touchS=1-.18*touch;
+ const cx=(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4/W,cy=(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4/H;
+ const cenS=Math.max(.55,1-Math.hypot(cx-.5,cy-.5)*.7);
+ return(.30*sm+.16*smin+.14*con+.09*angS+.07*aspS+.05*densS+.09*opp+.10*paperS)*areaS*touchS*cenS;
+}
+/* 一番点数の高い候補を選ぶ。外側候補への乗り換えは「少しだけ大きく・ほぼ同点・巨大でない」場合のみ
+   （旧版は点数8割の巨大候補へ乗り換えて画面全体を掴む誤検出があった） */
+const sdist=(a,b,p)=>((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))/(Math.hypot(b[0]-a[0],b[1]-a[1])||1);
+const inQuad=(q,p,tol)=>{for(let i=0;i<4;i++)if(sdist(q[i],q[(i+1)%4],p)<-tol)return false;return true};
+function pickBest(cands,W,H,edt,gd,cd){
+ const L=[],seen=[];
+ for(const q of cands){
+  if(seen.some(u=>Math.max(...q.map((p,i)=>Math.max(Math.abs(p[0]-u[i][0]),Math.abs(p[1]-u[i][1]))))<4))continue;
+  seen.push(q);
+  const s=scoreQuad(q,W,H,edt,gd,cd);if(s>.2)L.push({s,q,a:polyArea(q)});
+ }
+ if(!L.length)return null;
+ L.sort((x,y)=>y.s-x.s);
+ const b=L[0],tol=.012*Math.hypot(W,H);
+ const o=L.filter(x=>x.a>b.a*1.04&&x.a<b.a*1.4&&x.s>=.93*b.s&&x.a/(W*H)<.75&&b.q.every(p=>inQuad(x.q,p,tol))).sort((x,y)=>y.a-x.a)[0];
+ detScore=(o||b).s;
+ return(o||b).q;
+}
+/* マスク画像から四角形候補を集める（凸包と輪郭そのものの両方を近似） */
+function quadsFrom(mask,W,H,out){
+ const cs=new cv.MatVector(),h=new cv.Mat(),L=[];
+ cv.findContours(mask,cs,h,cv.RETR_LIST,cv.CHAIN_APPROX_SIMPLE);
+ for(let i=0;i<cs.size();i++){const cn=cs.get(i),a=cv.contourArea(cn);if(a>W*H*.05&&a<W*H*.97)L.push([a,cn]);else cn.delete()}
+ L.sort((x,y)=>y[0]-x[0]);
+ L.slice(0,10).forEach(([a,cn])=>{
+  const hull=new cv.Mat();cv.convexHull(cn,hull);
+  for(const src of[hull,cn]){
+   const per=cv.arcLength(src,true);let found=false;
+   for(const e of[.01,.015,.02,.03,.045,.06]){
+    const ap=new cv.Mat();cv.approxPolyDP(src,e*per,true);
+    if(ap.rows===4){const d=ap.data32S;out.push(order([[d[0],d[1]],[d[2],d[3]],[d[4],d[5]],[d[6],d[7]]]));found=true}
+    ap.delete();if(found)break;
+   }
+   if(!found&&src===hull){try{const b=cv.RotatedRect.points(cv.minAreaRect(hull));out.push(order(b.map(p=>[p.x,p.y])))}catch(e){}}
+  }
+  hull.delete();
+ });
+ L.forEach(([a,cn])=>cn.delete());cs.delete();h.delete();
+}
+/* 直線検出から四角候補を作る: 白い机の上の白い紙など、輪郭が背景と融合する場面の救済 */
+function lineQuads(g,W,H){
+ const e=new cv.Mat(),ls=new cv.Mat(),out=[];
+ try{
+  cv.Canny(g,e,30,90);
+  const th=Math.round(Math.min(W,H)*.18);
+  cv.HoughLinesP(e,ls,1,Math.PI/180,th,th,15);
+  const segs=[];
+  for(let i=0;i<ls.rows;i++){const d=ls.data32S,x1=d[i*4],y1=d[i*4+1],x2=d[i*4+2],y2=d[i*4+3];
+   const ln=Math.hypot(x2-x1,y2-y1);let ang=Math.atan2(y2-y1,x2-x1)%Math.PI;if(ang<0)ang+=Math.PI;
+   segs.push({ln,ang,rho:-Math.sin(ang)*x1+Math.cos(ang)*y1});}
+  segs.sort((a,b)=>b.ln-a.ln);
+  const kept=[];
+  for(const s of segs){
+   if(kept.some(k=>Math.abs((s.ang-k.ang+Math.PI/2)%Math.PI-Math.PI/2)<.06&&Math.abs(s.rho-k.rho)<10))continue;
+   kept.push(s);if(kept.length>=24)break;
+  }
+  const inter=(a,b)=>{
+   const A=-Math.sin(a.ang),B=Math.cos(a.ang),C=-Math.sin(b.ang),D=Math.cos(b.ang);
+   const det=A*D-B*C;if(Math.abs(det)<.25)return null;
+   const x=(a.rho*D-B*b.rho)/det,y=(A*b.rho-a.rho*C)/det;
+   return(x>-W*.1&&x<W*1.1&&y>-H*.1&&y<H*1.1)?[x,y]:null;
+  };
+  const pairs=[];
+  for(let i=0;i<kept.length;i++)for(let j=i+1;j<kept.length;j++){
+   const a=kept[i],b=kept[j];
+   if(Math.abs((a.ang-b.ang+Math.PI/2)%Math.PI-Math.PI/2)>.35)continue;
+   if(Math.abs(a.rho-b.rho)<Math.min(W,H)*.15)continue;
+   pairs.push([a,b]);
+  }
+  for(const[a,b]of pairs)for(const[c,d]of pairs){
+   let dp=Math.abs((a.ang-c.ang)%Math.PI);dp=Math.min(dp,Math.PI-dp);
+   if(Math.abs(dp-Math.PI/2)>.6)continue;
+   const pts=[inter(a,c),inter(a,d),inter(b,d),inter(b,c)];
+   if(pts.some(p=>!p))continue;
+   const q=order(pts),ar=polyArea(q)/(W*H);
+   if(ar>.05&&ar<.93)out.push(q);
+   if(out.length>400)return out;
+  }
+ }catch(err){console.error(err)}
+ e.delete();ls.delete();
+ return out;
+}
+function autoDetect(quiet){
+ if(!cvReady){if(!quiet)alert('自動検出エンジンがまだ読み込まれていません。手動で四隅を合わせてください。');return}
+ const sc=Math.min(1,800/Math.max(img.width,img.height));
+ const c=document.createElement('canvas');c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);
+ c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+ const src=cv.imread(c),g=new cv.Mat(),del=[src,g];
+ let best=null,bs=.2;
+ try{
+  const W=c.width,H=c.height;
+  cv.cvtColor(src,g,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(g,g,new cv.Size(7,7),0);
+  const md=cv.mean(g)[0],lo=Math.min(60,Math.max(20,.33*md));
+  const k3=cv.Mat.ones(3,3,cv.CV_8U),k5=cv.Mat.ones(5,5,cv.CV_8U);del.push(k3,k5);
+  const masks=[];
+  for(const[l,hh]of[[lo,lo*2.5],[20,50],[60,150]]){
+   const e=new cv.Mat();cv.Canny(g,e,l,hh);cv.dilate(e,e,k3);
+   if(l===lo)cv.morphologyEx(e,e,cv.MORPH_CLOSE,k5);
+   del.push(e);masks.push(e);
+  }
+  const ed=new cv.Mat();cv.Canny(g,ed,lo,lo*2.5);cv.dilate(ed,ed,k5);del.push(ed);
+  const t=new cv.Mat(),ti=new cv.Mat();
+  cv.threshold(g,t,0,255,cv.THRESH_BINARY+cv.THRESH_OTSU);
+  cv.morphologyEx(t,t,cv.MORPH_CLOSE,k5);cv.morphologyEx(t,t,cv.MORPH_OPEN,k5);
+  cv.bitwise_not(t,ti);del.push(t,ti);masks.push(t,ti);
+  const at=new cv.Mat(),ati=new cv.Mat();
+  cv.adaptiveThreshold(g,at,255,cv.ADAPTIVE_THRESH_GAUSSIAN_C,cv.THRESH_BINARY,51,10);
+  cv.morphologyEx(at,at,cv.MORPH_CLOSE,k5);cv.morphologyEx(at,at,cv.MORPH_OPEN,k3);
+  cv.bitwise_not(at,ati);del.push(at,ati);masks.push(at,ati);
+  const cands=[];
+  masks.forEach(m=>quadsFrom(m,W,H,cands));
+  lineQuads(g,W,H).forEach(q=>cands.push(q));
+  const gd=g.data,edt=ed.data;
+  best=pickBest(cands,W,H,edt,gd,src.data);
+ }catch(err){console.error(err)}
+ del.forEach(m=>{try{m.delete()}catch(e){}});
+ if(best){pts=best.map(p=>[p[0]/sc,p[1]/sc]);draw();if(detScore<.4)toast('四隅に自信がありません。丸い点を書類の四隅に合わせてください')}
+ else if(!quiet)alert('書類の四隅を検出できませんでした。手動で調整してください。');
+}
+
+/* ---------- 縦横比の推定（Zhang & He 法） ---------- */
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function estRatio(p,W,H){
+ const u0=W/2,v0=H/2,m1=[...p[0],1],m2=[...p[1],1],m4=[...p[2],1],m3=[...p[3],1];
+ const k2=dot(cross(m1,m4),m3)/dot(cross(m2,m4),m3),k3=dot(cross(m1,m4),m2)/dot(cross(m3,m4),m2);
+ const n2=m2.map((v,i)=>k2*v-m1[i]),n3=m3.map((v,i)=>k3*v-m1[i]);
+ const f2=-((n2[0]*n3[0]-(n2[0]*n3[2]+n2[2]*n3[0])*u0+n2[2]*n3[2]*u0*u0)+(n2[1]*n3[1]-(n2[1]*n3[2]+n2[2]*n3[1])*v0+n2[2]*n3[2]*v0*v0))/(n2[2]*n3[2]);
+ if(!(f2>0)||!isFinite(f2))return null;
+ const f=Math.sqrt(f2),inv=n=>[(n[0]-u0*n[2])/f,(n[1]-v0*n[2])/f,n[2]];
+ const a=inv(n2),b=inv(n3),r=Math.sqrt(dot(a,a)/dot(b,b));
+ return(isFinite(r)&&r>.2&&r<5)?r:null;
+}
+const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+
+/* ---------- 透視変換（自前実装） ---------- */
+function homog(d,s){
+ const A=[];
+ for(let i=0;i<4;i++){const[x,y]=d[i],[u,v]=s[i];
+  A.push([x,y,1,0,0,0,-u*x,-u*y,u]);A.push([0,0,0,x,y,1,-v*x,-v*y,v])}
+ for(let i=0;i<8;i++){
+  let p=i;for(let r=i+1;r<8;r++)if(Math.abs(A[r][i])>Math.abs(A[p][i]))p=r;
+  [A[i],A[p]]=[A[p],A[i]];
+  for(let r=0;r<8;r++){if(r===i)continue;const f=A[r][i]/A[i][i];for(let c=i;c<9;c++)A[r][c]-=f*A[i][c]}
+ }
+ return A.map((r,i)=>r[8]/r[i]);
+}
+function warp(w,h){
+ const sc=document.createElement('canvas');sc.width=img.width;sc.height=img.height;
+ const sx=sc.getContext('2d');sx.drawImage(img,0,0);
+ const S=sx.getImageData(0,0,img.width,img.height).data,W=img.width,Hh=img.height;
+ const H=homog([[0,0],[w,0],[w,h],[0,h]],pts),out=new ImageData(w,h),o=out.data;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const z=H[6]*x+H[7]*y+1,u=(H[0]*x+H[1]*y+H[2])/z,v=(H[3]*x+H[4]*y+H[5])/z;
+  let x0=Math.floor(u),y0=Math.floor(v);const fx=u-x0,fy=v-y0;
+  const xa=Math.min(W-1,Math.max(0,x0)),xb=Math.min(W-1,Math.max(0,x0+1)),ya=Math.min(Hh-1,Math.max(0,y0)),yb=Math.min(Hh-1,Math.max(0,y0+1));
+  const i00=(ya*W+xa)*4,i10=(ya*W+xb)*4,i01=(yb*W+xa)*4,i11=(yb*W+xb)*4,j=(y*w+x)*4;
+  for(let c=0;c<3;c++)o[j+c]=(S[i00+c]*(1-fx)+S[i10+c]*fx)*(1-fy)+(S[i01+c]*(1-fx)+S[i11+c]*fx)*fy;
+  o[j+3]=255;
+ }
+ return out;
+}
+
+/* ---------- 補正の実行 ---------- */
+function compute(){
+ const top=dist(pts[0],pts[1]),bot=dist(pts[3],pts[2]),lf=dist(pts[0],pts[3]),rt=dist(pts[1],pts[2]);
+ const W0=(top+bot)/2,H0=(lf+rt)/2,mode=document.querySelector('input[name=ar]:checked').value;
+ let r=W0/H0,info='';
+ const est=estRatio(pts,img.width,img.height);
+ if(mode==='auto'){
+  if(est){r=est;for(const a of[A4,1/A4])if(Math.abs(r/a-1)<.05){r=a;info=' A4相当'}
+   info=`　1:${(1/r).toFixed(2)}${info}`}
+  else info='　推定不可→平均'}
+ else if(mode==='a4v')r=1/A4;else if(mode==='a4h')r=A4;
+ $('#arinfo').textContent=mode==='auto'?info:'';
+ const area=W0*H0;let h=Math.sqrt(area/r),w=h*r;
+ const k=Math.min(1,2200/Math.max(w,h));
+ w=Math.max(50,Math.round(w*k));h=Math.max(50,Math.round(h*k));
+ base=warp(w,h);render();
+}
+function render(){
+ if(!base)return;
+ const w=base.width,h=base.height,b=+$('#br').value/100,c=+$('#co').value/100,s=+$('#sh').value/100;
+ $('#brv').textContent=b.toFixed(2);$('#cov').textContent=c.toFixed(2);$('#shv').textContent=s.toFixed(2);
+ const lut=new Uint8ClampedArray(256);
+ for(let i=0;i<256;i++)lut[i]=(i-128)*(1+c)+128+b*128;
+ const src=base.data,tmp=new Uint8ClampedArray(src.length);
+ for(let i=0;i<src.length;i+=4){tmp[i]=lut[src[i]];tmp[i+1]=lut[src[i+1]];tmp[i+2]=lut[src[i+2]];tmp[i+3]=255}
+ const out=new ImageData(w,h),o=out.data;
+ if(s>0){
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=(y*w+x)*4,l=x>0?i-4:i,r=x<w-1?i+4:i,u=y>0?i-w*4:i,d=y<h-1?i+w*4:i;
+   for(let k=0;k<3;k++)o[i+k]=tmp[i+k]+s*(4*tmp[i+k]-tmp[l+k]-tmp[r+k]-tmp[u+k]-tmp[d+k]);
+   o[i+3]=255}
+ }else o.set(tmp);
+ const mode=document.querySelector('input[name=cm]:checked').value;
+ $('#bwrow').hidden=mode!=='bw';$('#bwv').textContent=(+$('#bw').value/100).toFixed(2);
+ if(mode!=='color'){
+  const n=w*h,gr=new Uint8Array(n);
+  for(let i=0,j=0;j<n;i+=4,j++)gr[j]=(o[i]*299+o[i+1]*587+o[i+2]*114)/1000;
+  if(mode==='gray'){for(let i=0,j=0;j<n;i+=4,j++){o[i]=o[i+1]=o[i+2]=gr[j]}}
+  else bwConv(gr,w,h,o);
+ }
+ const cv2=$('#out');cv2.width=w;cv2.height=h;cv2.getContext('2d').putImageData(out,0,0);
+ prep();
+}
+let raf=0;
+['br','co','sh'].forEach(id=>$('#'+id).oninput=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(render)});
+document.querySelectorAll('input[name=ar]').forEach(r=>r.onchange=compute);
+function tab(after){
+ $('#out').hidden=!after;$('#orig').hidden=after;
+ $('#ta').className='btn'+(after?'':' sub');$('#tb').className='btn'+(after?' sub':'');
+ if(!after){
+  const o=$('#orig'),k=Math.min(1,1200/Math.max(img.width,img.height));
+  o.width=Math.round(img.width*k);o.height=Math.round(img.height*k);
+  const x=o.getContext('2d');x.drawImage(img,0,0,o.width,o.height);
+  x.beginPath();pts.forEach((p,i)=>i?x.lineTo(p[0]*k,p[1]*k):x.moveTo(p[0]*k,p[1]*k));
+  x.closePath();x.lineWidth=3;x.strokeStyle='#0b63e5';x.stroke();
+ }
+}
+$('#ta').onclick=()=>tab(true);$('#tb').onclick=()=>tab(false);
+$('#go').onclick=()=>{
+ if(polyArea(pts)<img.width*img.height*.005){toast('四隅の位置を、書類の四隅に合わせてください');return}
+ pts=order(pts);draw();
+ show('res');tab(true);panel('ar');setTimeout(compute,30);
+};
+
+/* ---------- 白黒化（局所しきい値） ---------- */
+function bwConv(gr,w,h,o){
+ const sv=+$('#bw').value,t=.30-.0025*sv;
+ const W1=w+1,I=new Uint32Array(W1*(h+1));
+ for(let y=0;y<h;y++){let row=0;for(let x=0;x<w;x++){row+=gr[y*w+x];I[(y+1)*W1+x+1]=I[y*W1+x+1]+row}}
+ const r=Math.max(8,Math.round(Math.max(w,h)/24));
+ for(let y=0;y<h;y++){
+  const y0=Math.max(0,y-r),y1=Math.min(h,y+r+1);
+  for(let x=0;x<w;x++){
+   const x0=Math.max(0,x-r),x1=Math.min(w,x+r+1);
+   const sum=I[y1*W1+x1]-I[y0*W1+x1]-I[y1*W1+x0]+I[y0*W1+x0];
+   const m=sum/((x1-x0)*(y1-y0)),T=m*(1-t),v=(gr[y*w+x]-(T-12))*255/24,k=(y*w+x)*4;
+   o[k]=o[k+1]=o[k+2]=v;
+  }
+ }
+}
+
+/* ---------- PDF（JPEG画像を1ページに埋め込む） ---------- */
+function makePdf(jpg,iw,ih){
+ const enc=new TextEncoder(),A=595.28,B=841.89,parts=[],xref=[];let off=0,pw,ph;
+ const push=u=>{parts.push(u);off+=u.length},s=t=>push(enc.encode(t)),r=iw/ih;
+ if(Math.abs(r/(A/B)-1)<.06){pw=A;ph=B}
+ else if(Math.abs(r/(B/A)-1)<.06){pw=B;ph=A}
+ else{const q=842/Math.max(iw,ih);pw=iw*q;ph=ih*q}
+ const k=Math.min(pw/iw,ph/ih),dw=iw*k,dh=ih*k,dx=(pw-dw)/2,dy=(ph-dh)/2;
+ const content=`q ${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${dx.toFixed(2)} ${dy.toFixed(2)} cm /Im0 Do Q`;
+ s('%PDF-1.4\n');
+ xref.push(off);s('1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n');
+ xref.push(off);s('2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n');
+ xref.push(off);s(`3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${pw.toFixed(2)} ${ph.toFixed(2)}]/Resources<</XObject<</Im0 4 0 R>>>>/Contents 5 0 R>>\nendobj\n`);
+ xref.push(off);s(`4 0 obj\n<</Type/XObject/Subtype/Image/Width ${iw}/Height ${ih}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>\nstream\n`);
+ push(jpg);s('\nendstream\nendobj\n');
+ xref.push(off);s(`5 0 obj\n<</Length ${content.length}>>\nstream\n${content}\nendstream\nendobj\n`);
+ const xo=off;
+ s('xref\n0 6\n0000000000 65535 f \n'+xref.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join(''));
+ s(`trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n${xo}\n%%EOF\n`);
+ return new Blob(parts,{type:'application/pdf'});
+}
+
+/* ---------- 出力タブ ---------- */
+function panel(n){
+ document.querySelectorAll('.pn').forEach(e=>e.hidden=e.dataset.p!==n);
+ document.querySelectorAll('#ptabs button').forEach(b=>b.classList.toggle('on',b.dataset.p===n));
+}
+document.querySelectorAll('#ptabs button').forEach(b=>b.onclick=()=>panel(b.dataset.p));
+document.querySelectorAll('input[name=cm]').forEach(r=>r.onchange=render);
+$('#bw').oninput=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(render)};
+
+/* ---------- 保存 ---------- */
+async function makeFile(){
+ const pdf=document.querySelector('input[name=fmt]:checked').value==='pdf';
+ const cvs=$('#out'),jb=await new Promise(r=>cvs.toBlob(r,'image/jpeg',.92));
+ const d=new Date(),z=n=>String(n).padStart(2,'0');
+ const stamp=`${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+ let blob=jb,name=`書類補正_${stamp}.jpg`,type='image/jpeg';
+ if(pdf){blob=makePdf(new Uint8Array(await jb.arrayBuffer()),cvs.width,cvs.height);name=`書類補正_${stamp}.pdf`;type='application/pdf'}
+ return new File([blob],name,{type});
+}
+let tt=0;
+function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>{t.hidden=true},2600)}
+/* ---------- 保存・共有（iPhone対応：送信用ファイルを先に作っておく） ---------- */
+const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+/* LINE・Instagram・Facebookなどのアプリ内ブラウザ */
+const INAPP=/\b(Line|FBAN|FBAV|Instagram|MicroMessenger|Twitter)\b/i.test(navigator.userAgent);
+if(INAPP){const isLine=/\bLine\b/i.test(navigator.userAgent),ext=location.origin+location.pathname+'?openExternalBrowser=1';$('#stat').insertAdjacentHTML('beforebegin','<div class="card"><b>アプリ内ブラウザで開いています</b><div class="mu" style="margin-top:4px">LINEなどの中では、カメラや保存が使えないことがあります。'+(isLine?'下のボタンでChromeやSafariに開き直すのが確実です。':'メニューから「ブラウザで開く」を選び、ChromeやSafariで開き直すのが確実です。')+'</div>'+(isLine?'<a class="btn" style="text-decoration:none" href="'+ext+'">ブラウザで開き直す</a>':'')+'</div>')}
+/* 端末にアプリとして追加（PWA） */
+const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+let dip=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();dip=e;if(!standalone&&!INAPP)$('#inst').hidden=false});
+$('#inst').onclick=async()=>{if(!dip)return;dip.prompt();try{await dip.userChoice}catch(e){}dip=null;$('#inst').hidden=true};
+addEventListener('appinstalled',()=>{$('#inst').hidden=true;toast('端末に追加しました')});
+if(IOS&&!standalone&&!INAPP)$('#iosinst').hidden=false;
+let pf=null,pt=0,pseq=0;
+function prep(){pf=null;clearTimeout(pt);const n=++pseq;pt=setTimeout(async()=>{try{const f=await makeFile();if(n===pseq)pf=f}catch(e){}},350)}
+document.querySelectorAll('input[name=fmt]').forEach(r=>r.addEventListener('change',prep));
+const canShareFile=f=>!!(navigator.canShare&&navigator.canShare({files:[f]}));
+function showImg(f){
+ const o=document.createElement('div');o.className='ov';
+ o.innerHTML='<div class="mu" style="text-align:center">画像を長押しして「写真に追加」を選んでください</div><img alt=""><button class="btn">閉じる</button>';
+ o.querySelector('img').src=URL.createObjectURL(f);
+ o.querySelector('button').onclick=()=>o.remove();
+ document.body.appendChild(o);
+}
+function doShare(){
+ if(!pf){toast('準備中です。少し待ってからもう一度押してください');return}
+ const f=pf;
+ if(canShareFile(f))navigator.share({files:[f]}).catch(e=>{if(e.name!=='AbortError')toast('共有できませんでした')});
+ else if(f.type==='image/jpeg')showImg(f);
+ else toast('この環境では共有できません。保存してから送ってください');
+}
+function doSave(f){
+ const u=URL.createObjectURL(f),a=document.createElement('a');
+ a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(u),10000);toast('保存しました：'+f.name);
+}
+$('#share').onclick=doShare;
+/* iPhoneは「画像を保存」を共有メニューから選ぶと写真に入る */
+$('#save').onclick=()=>{if(IOS){doShare();return}if(INAPP){(pf?Promise.resolve(pf):makeFile()).then(f=>{if(canShareFile(f)){navigator.share({files:[f]}).catch(e=>{if(e.name!=='AbortError')toast('共有できませんでした')})}else if(f.type==='image/jpeg')showImg(f);else toast('PDFの保存は、ブラウザで開き直してから行ってください')});return}(pf?Promise.resolve(pf):makeFile()).then(doSave)};
+if(IOS)document.querySelector('.pn[data-p=ou]').insertAdjacentHTML('beforeend','<div class="mu">iPhone：「保存」を押し、メニューの「画像を保存」を選ぶと写真に入ります</div>');
+
+/* ---------- 文字抽出（OCR：Tesseract.js） ---------- */
+const TESS_URL='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+let tw=null,ocrBusy=false;
+function loadTess(){
+ if(window.Tesseract)return Promise.resolve();
+ return new Promise((res,rej)=>{const s=document.createElement('script');s.src=TESS_URL;s.onload=res;s.onerror=()=>rej(new Error('load'));document.head.appendChild(s)});
+}
+/* 日本語OCRが入れがちな文字間の空白を取り除く */
+function cleanOcr(t){
+ const cj='[\\u3000-\\u30ff\\u3400-\\u9fff\\uff00-\\uffef]';
+ return t.replace(new RegExp('('+cj+')[ \\t]+(?=\\S)','g'),'$1').replace(new RegExp('(\\S)[ \\t]+('+cj+')','g'),'$1$2').replace(/\n{3,}/g,'\n\n').trim();
+}
+async function runOcr(){
+ if(ocrBusy)return;ocrBusy=true;
+ const ta=$('#otext'),st=$('#ostat'),pg=$('#opg');
+ ta.value='';ta.disabled=true;pg.hidden=false;pg.value=0;
+ const names={'loading tesseract core':'エンジンを読み込み中','initializing tesseract':'エンジンを準備中','loading language traineddata':'日本語データを読み込み中','initializing api':'準備中','recognizing text':'文字を認識中'};
+ try{
+  st.textContent='文字認識エンジンを読み込み中…';
+  await loadTess();
+  if(!tw)tw=await Tesseract.createWorker('jpn',1,{logger:m=>{
+   st.textContent=(names[m.status]||'処理中')+(typeof m.progress==='number'?' '+Math.round(m.progress*100)+'%':'');
+   if(typeof m.progress==='number')pg.value=m.progress;
+  }});
+  const {data}=await tw.recognize($('#out'));
+  ta.value=cleanOcr(data.text||'');
+  st.textContent=ta.value?'読み取りました。間違いは直接直せます。':'文字を読み取れませんでした。白黒にして、もう一度試してください。';
+ }catch(e){
+  console.error(e);tw=null;
+  st.textContent='失敗しました。通信状況を確認して、もう一度試してください。';
+ }
+ ta.disabled=false;pg.hidden=true;ocrBusy=false;
+}
+$('#ocrgo').onclick=()=>{show('ocr');runOcr()};
+$('#ob').onclick=()=>show('res');
+$('#ocp').onclick=async()=>{
+ const t=$('#otext').value;if(!t)return;
+ try{await navigator.clipboard.writeText(t)}catch(e){const a=$('#otext');a.select();document.execCommand('copy')}
+ toast('コピーしました');
+};
+$('#osv').onclick=()=>{
+ const t=$('#otext').value;if(!t){toast('保存する文字がありません');return}
+ const d=new Date(),z=n=>String(n).padStart(2,'0');
+ const name=`書類テキスト_${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.txt`;
+ const u=URL.createObjectURL(new Blob(['\uFEFF'+t],{type:'text/plain;charset=utf-8'})),a=document.createElement('a');
+ a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(u),10000);toast(INAPP?'保存できないときは「コピー」を使ってください':'保存しました：'+name);
+};
+$('#osh').onclick=async()=>{
+ const t=$('#otext').value;if(!t)return;
+ if(navigator.share){try{await navigator.share({text:t})}catch(e){if(e.name!=='AbortError')toast('共有できませんでした')}}
+ else toast('この環境では共有できません。コピーして貼り付けてください');
+};
+
+/* ---------- オフライン対応 ---------- */
+if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
