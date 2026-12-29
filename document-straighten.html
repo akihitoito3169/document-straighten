@@ -50,6 +50,8 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom));background:#1b2330;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:9;max-width:90%;text-align:center}
 #otext{flex:1 1 0;min-height:0;width:100%;resize:none;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:16px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;padding:10px}
 #ocr .row .btn{padding:12px 4px;font-size:15px}
+#adj .row .btn{padding:12px 4px;font-size:15px;white-space:nowrap;gap:4px}
+#adj .row .btn .ic{width:1em;height:1em}
 .ov{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column;gap:10px;padding:16px;align-items:center}
 .ov img{flex:1;min-height:0;max-width:100%;object-fit:contain;-webkit-touch-callout:default}
 .ov .btn{width:100%;margin:0}
@@ -132,7 +134,7 @@ body[data-s=adj] h1,body[data-s=res] h1,body[data-s=camv] h1,body[data-s=ocr] h1
 const $=s=>document.querySelector(s);
 const scr={home:$('#home'),camv:$('#camv'),adj:$('#adj'),res:$('#res'),ocr:$('#ocr')};
 const show=n=>{for(const k in scr)scr[k].hidden=k!==n;document.body.dataset.s=n};
-let img=null,pts=[],base=null,scale=1,drag=-1,cvReady=false,touched=false;
+let detScore=1,img=null,pts=[],base=null,scale=1,drag=-1,cvReady=false,touched=false;
 const A4=Math.SQRT2;
 
 /* ---------- OpenCV.js の読み込み（自動検出用） ---------- */
@@ -252,54 +254,158 @@ function order(p){
  let k=0,m=Infinity;q.forEach((v,i)=>{const t=v[0]+v[1];if(t<m){m=t;k=i}});
  return[q[k],q[(k+1)%4],q[(k+2)%4],q[(k+3)%4]];
 }
-/* 四角形の採点：辺に沿ったエッジの有無・内外の明暗差・角度の直角さ・大きさ */
+/* 四角形の採点（改善版 2026-12-29）: 辺のエッジ支持・内外明暗差・角度・縦横比・対辺比・
+   内部の文字密度・紙らしさ（明るく低彩度）・面積の好み・画面端張り付き減点・中心寄り */
 function polyArea(q){let a=0;for(let i=0;i<4;i++){const p=q[i],r=q[(i+1)%4];a+=p[0]*r[1]-r[0]*p[1]}return Math.abs(a)/2}
-function scoreQuad(q,W,H,edt,gd){
+function scoreQuad(q,W,H,edt,gd,cd){
  const ar=polyArea(q)/(W*H);
- if(ar<.08||ar>.97)return -1;
+ if(ar<.05||ar>.93)return -1;
+ const sides=[0,1,2,3].map(i=>Math.hypot(q[(i+1)%4][0]-q[i][0],q[(i+1)%4][1]-q[i][1]));
+ if(Math.min(...sides)<Math.min(W,H)*.08)return -1;
  let dev=0;
  for(let i=0;i<4;i++){
   const p=q[(i+3)%4],c=q[i],n=q[(i+1)%4],v1=[p[0]-c[0],p[1]-c[1]],v2=[n[0]-c[0],n[1]-c[1]];
-  const l=Math.hypot(v1[0],v1[1])*Math.hypot(v2[0],v2[1]);if(l<1)return -1;
+  const l=Math.hypot(...v1)*Math.hypot(...v2);if(l<1)return -1;
   const ang=Math.acos(Math.max(-1,Math.min(1,(v1[0]*v2[0]+v1[1]*v2[1])/l)))*180/Math.PI;
-  if(ang<55||ang>125)return -1;dev+=Math.abs(ang-90);
+  if(ang<30||ang>150)return -1;dev+=Math.abs(ang-90);
  }
  const angS=Math.max(0,1-dev/4/40);
- const sup=[];let dsum=0,dn=0;
+ const s02=(sides[0]+sides[2])/2,s13=(sides[1]+sides[3])/2;
+ const ratio=Math.max(s02,s13)/Math.max(1,Math.min(s02,s13));
+ const aspS=ratio<=2?1:Math.max(0,1-(ratio-2)/1.5);
+ const opp=Math.min(sides[0],sides[2])/Math.max(sides[0],sides[2])*Math.min(sides[1],sides[3])/Math.max(sides[1],sides[3]);
+ const sup=[],cons=[];
  for(let i=0;i<4;i++){
   const a0=q[i],b0=q[(i+1)%4],dx=b0[0]-a0[0],dy=b0[1]-a0[1],len=Math.hypot(dx,dy);
-  if(len<Math.min(W,H)*.1)return -1;
-  const nx=-dy/len,ny=dx/len;let hit=0,tot=0;
-  for(let j=0;j<30;j++){
-   const t=.06+.88*j/29,x=a0[0]+dx*t,y=a0[1]+dy*t,xi=Math.round(x),yi=Math.round(y);
-   if(xi>=0&&yi>=0&&xi<W&&yi<H){tot++;if(edt[yi*W+xi])hit++}
-   const xa=Math.round(x+nx*6),ya=Math.round(y+ny*6),xo=Math.round(x-nx*6),yo=Math.round(y-ny*6);
-   if(xa>=0&&ya>=0&&xa<W&&ya<H&&xo>=0&&yo>=0&&xo<W&&yo<H){dsum+=gd[ya*W+xa]-gd[yo*W+xo];dn++}
+  const nx=-dy/len,ny=dx/len;let hit=0;const ds=[];
+  for(let j=0;j<40;j++){
+   const t=.05+.9*j/39,x=a0[0]+dx*t,y=a0[1]+dy*t;let found=0;
+   for(let off=-3;off<=3;off++){const xi=Math.round(x+nx*off),yi=Math.round(y+ny*off);
+    if(xi>=0&&yi>=0&&xi<W&&yi<H&&edt[yi*W+xi]){found=1;break}}
+   hit+=found;
+   const xa=Math.round(x+nx*8),ya=Math.round(y+ny*8),xo=Math.round(x-nx*8),yo=Math.round(y-ny*8);
+   if(xa>=0&&ya>=0&&xa<W&&ya<H&&xo>=0&&yo>=0&&xo<W&&yo<H)ds.push(Math.abs(gd[ya*W+xa]-gd[yo*W+xo]));
   }
-  sup.push(tot?hit/tot:0);
+  sup.push(hit/40);ds.sort((a,b)=>a-b);
+  cons.push(ds.length?Math.min(1,ds[ds.length>>1]/35):0);
  }
  const sm=(sup[0]+sup[1]+sup[2]+sup[3])/4,smin=Math.min(...sup);
- const con=dn?Math.min(1,Math.abs(dsum/dn)/35):0;
- return(.4*sm+.2*smin+.25*con+.15*angS)*(.5+.5*Math.sqrt(ar));
+ const con=(cons[0]+cons[1]+cons[2]+cons[3])/4;
+ /* 内部のエッジ密度（文字・模様） */
+ let dens=0,dn=0;
+ for(let iu=1;iu<16;iu++)for(let iv=1;iv<16;iv++){
+  const u=iu/16,v=iv/16;
+  const x=q[0][0]*(1-u)*(1-v)+q[1][0]*u*(1-v)+q[2][0]*u*v+q[3][0]*(1-u)*v;
+  const y=q[0][1]*(1-u)*(1-v)+q[1][1]*u*(1-v)+q[2][1]*u*v+q[3][1]*(1-u)*v;
+  const xi=Math.round(x),yi=Math.round(y);
+  if(xi>=0&&yi>=0&&xi<W&&yi<H){dn++;if(edt[yi*W+xi])dens++}
+ }
+ dens=dn?dens/dn:0;
+ const densS=dens<.25?Math.min(1,dens/.04):Math.max(.4,1-(dens-.25));
+ /* 紙らしさ: 内部が明るく低彩度 */
+ let paperS=.6;
+ if(cd){let br=0,sat=0,nn=0;
+  for(let iu=1;iu<10;iu++)for(let iv=1;iv<10;iv++){
+   const u=iu/10,v=iv/10;
+   const x=q[0][0]*(1-u)*(1-v)+q[1][0]*u*(1-v)+q[2][0]*u*v+q[3][0]*(1-u)*v;
+   const y=q[0][1]*(1-u)*(1-v)+q[1][1]*u*(1-v)+q[2][1]*u*v+q[3][1]*(1-u)*v;
+   const xi=Math.round(x),yi=Math.round(y);
+   if(xi>=0&&yi>=0&&xi<W&&yi<H){const k=(yi*W+xi)*4;
+    br+=(cd[k]+cd[k+1]+cd[k+2])/3;
+    sat+=Math.max(cd[k],cd[k+1],cd[k+2])-Math.min(cd[k],cd[k+1],cd[k+2]);nn++}
+  }
+  if(nn)paperS=Math.max(.25,Math.min(1,.35+.65*(br/nn/255)-.8*(sat/nn/255)));
+ }
+ /* 面積の好み: .15〜.6 が最良、巨大四角は強く減点（旧版は大きいほど加点で誤検出の主因） */
+ const areaS=ar<.15?.45+.55*(ar/.15):ar<=.6?1:Math.max(.25,1-(ar-.6)/.33*.75);
+ const m=.015*Math.min(W,H);let touch=0;
+ for(const[x,y]of q)if(x<m||y<m||x>W-m||y>H-m)touch++;
+ const touchS=1-.18*touch;
+ const cx=(q[0][0]+q[1][0]+q[2][0]+q[3][0])/4/W,cy=(q[0][1]+q[1][1]+q[2][1]+q[3][1])/4/H;
+ const cenS=Math.max(.55,1-Math.hypot(cx-.5,cy-.5)*.7);
+ return(.30*sm+.16*smin+.14*con+.09*angS+.07*aspS+.05*densS+.09*opp+.10*paperS)*areaS*touchS*cenS;
 }
-/* マスク画像から四角形候補を集める */
+/* 一番点数の高い候補を選ぶ。外側候補への乗り換えは「少しだけ大きく・ほぼ同点・巨大でない」場合のみ
+   （旧版は点数8割の巨大候補へ乗り換えて画面全体を掴む誤検出があった） */
+const sdist=(a,b,p)=>((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))/(Math.hypot(b[0]-a[0],b[1]-a[1])||1);
+const inQuad=(q,p,tol)=>{for(let i=0;i<4;i++)if(sdist(q[i],q[(i+1)%4],p)<-tol)return false;return true};
+function pickBest(cands,W,H,edt,gd,cd){
+ const L=[],seen=[];
+ for(const q of cands){
+  if(seen.some(u=>Math.max(...q.map((p,i)=>Math.max(Math.abs(p[0]-u[i][0]),Math.abs(p[1]-u[i][1]))))<4))continue;
+  seen.push(q);
+  const s=scoreQuad(q,W,H,edt,gd,cd);if(s>.2)L.push({s,q,a:polyArea(q)});
+ }
+ if(!L.length)return null;
+ L.sort((x,y)=>y.s-x.s);
+ const b=L[0],tol=.012*Math.hypot(W,H);
+ const o=L.filter(x=>x.a>b.a*1.04&&x.a<b.a*1.4&&x.s>=.93*b.s&&x.a/(W*H)<.75&&b.q.every(p=>inQuad(x.q,p,tol))).sort((x,y)=>y.a-x.a)[0];
+ detScore=(o||b).s;
+ return(o||b).q;
+}
+/* マスク画像から四角形候補を集める（凸包と輪郭そのものの両方を近似） */
 function quadsFrom(mask,W,H,out){
  const cs=new cv.MatVector(),h=new cv.Mat(),L=[];
  cv.findContours(mask,cs,h,cv.RETR_LIST,cv.CHAIN_APPROX_SIMPLE);
- for(let i=0;i<cs.size();i++){const cn=cs.get(i),a=cv.contourArea(cn);if(a>W*H*.08&&a<W*H*.97)L.push([a,cn]);else cn.delete()}
+ for(let i=0;i<cs.size();i++){const cn=cs.get(i),a=cv.contourArea(cn);if(a>W*H*.05&&a<W*H*.97)L.push([a,cn]);else cn.delete()}
  L.sort((x,y)=>y[0]-x[0]);
- L.slice(0,6).forEach(([a,cn])=>{
+ L.slice(0,10).forEach(([a,cn])=>{
   const hull=new cv.Mat();cv.convexHull(cn,hull);
-  const per=cv.arcLength(hull,true);let found=false;
-  for(const e of[.015,.02,.03,.045,.06]){
-   const ap=new cv.Mat();cv.approxPolyDP(hull,ap,e*per,true);
-   if(ap.rows===4){const d=ap.data32S;out.push(order([[d[0],d[1]],[d[2],d[3]],[d[4],d[5]],[d[6],d[7]]]));found=true}
-   ap.delete();if(found)break;
+  for(const src of[hull,cn]){
+   const per=cv.arcLength(src,true);let found=false;
+   for(const e of[.01,.015,.02,.03,.045,.06]){
+    const ap=new cv.Mat();cv.approxPolyDP(src,e*per,true);
+    if(ap.rows===4){const d=ap.data32S;out.push(order([[d[0],d[1]],[d[2],d[3]],[d[4],d[5]],[d[6],d[7]]]));found=true}
+    ap.delete();if(found)break;
+   }
+   if(!found&&src===hull){try{const b=cv.RotatedRect.points(cv.minAreaRect(hull));out.push(order(b.map(p=>[p.x,p.y])))}catch(e){}}
   }
-  if(!found){try{const b=cv.RotatedRect.points(cv.minAreaRect(hull));out.push(order(b.map(p=>[p.x,p.y])))}catch(e){}}
   hull.delete();
  });
  L.forEach(([a,cn])=>cn.delete());cs.delete();h.delete();
+}
+/* 直線検出から四角候補を作る: 白い机の上の白い紙など、輪郭が背景と融合する場面の救済 */
+function lineQuads(g,W,H){
+ const e=new cv.Mat(),ls=new cv.Mat(),out=[];
+ try{
+  cv.Canny(g,e,30,90);
+  const th=Math.round(Math.min(W,H)*.18);
+  cv.HoughLinesP(e,ls,1,Math.PI/180,th,th,15);
+  const segs=[];
+  for(let i=0;i<ls.rows;i++){const d=ls.data32S,x1=d[i*4],y1=d[i*4+1],x2=d[i*4+2],y2=d[i*4+3];
+   const ln=Math.hypot(x2-x1,y2-y1);let ang=Math.atan2(y2-y1,x2-x1)%Math.PI;if(ang<0)ang+=Math.PI;
+   segs.push({ln,ang,rho:-Math.sin(ang)*x1+Math.cos(ang)*y1});}
+  segs.sort((a,b)=>b.ln-a.ln);
+  const kept=[];
+  for(const s of segs){
+   if(kept.some(k=>Math.abs((s.ang-k.ang+Math.PI/2)%Math.PI-Math.PI/2)<.06&&Math.abs(s.rho-k.rho)<10))continue;
+   kept.push(s);if(kept.length>=24)break;
+  }
+  const inter=(a,b)=>{
+   const A=-Math.sin(a.ang),B=Math.cos(a.ang),C=-Math.sin(b.ang),D=Math.cos(b.ang);
+   const det=A*D-B*C;if(Math.abs(det)<.25)return null;
+   const x=(a.rho*D-B*b.rho)/det,y=(A*b.rho-a.rho*C)/det;
+   return(x>-W*.1&&x<W*1.1&&y>-H*.1&&y<H*1.1)?[x,y]:null;
+  };
+  const pairs=[];
+  for(let i=0;i<kept.length;i++)for(let j=i+1;j<kept.length;j++){
+   const a=kept[i],b=kept[j];
+   if(Math.abs((a.ang-b.ang+Math.PI/2)%Math.PI-Math.PI/2)>.35)continue;
+   if(Math.abs(a.rho-b.rho)<Math.min(W,H)*.15)continue;
+   pairs.push([a,b]);
+  }
+  for(const[a,b]of pairs)for(const[c,d]of pairs){
+   let dp=Math.abs((a.ang-c.ang)%Math.PI);dp=Math.min(dp,Math.PI-dp);
+   if(Math.abs(dp-Math.PI/2)>.6)continue;
+   const pts=[inter(a,c),inter(a,d),inter(b,d),inter(b,c)];
+   if(pts.some(p=>!p))continue;
+   const q=order(pts),ar=polyArea(q)/(W*H);
+   if(ar>.05&&ar<.93)out.push(q);
+   if(out.length>400)return out;
+  }
+ }catch(err){console.error(err)}
+ e.delete();ls.delete();
+ return out;
 }
 function autoDetect(quiet){
  if(!cvReady){if(!quiet)alert('自動検出エンジンがまだ読み込まれていません。手動で四隅を合わせてください。');return}
@@ -324,13 +430,18 @@ function autoDetect(quiet){
   cv.threshold(g,t,0,255,cv.THRESH_BINARY+cv.THRESH_OTSU);
   cv.morphologyEx(t,t,cv.MORPH_CLOSE,k5);cv.morphologyEx(t,t,cv.MORPH_OPEN,k5);
   cv.bitwise_not(t,ti);del.push(t,ti);masks.push(t,ti);
+  const at=new cv.Mat(),ati=new cv.Mat();
+  cv.adaptiveThreshold(g,at,255,cv.ADAPTIVE_THRESH_GAUSSIAN_C,cv.THRESH_BINARY,51,10);
+  cv.morphologyEx(at,at,cv.MORPH_CLOSE,k5);cv.morphologyEx(at,at,cv.MORPH_OPEN,k3);
+  cv.bitwise_not(at,ati);del.push(at,ati);masks.push(at,ati);
   const cands=[];
   masks.forEach(m=>quadsFrom(m,W,H,cands));
+  lineQuads(g,W,H).forEach(q=>cands.push(q));
   const gd=g.data,edt=ed.data;
-  for(const q of cands){const s=scoreQuad(q,W,H,edt,gd);if(s>bs){bs=s;best=q}}
+  best=pickBest(cands,W,H,edt,gd,src.data);
  }catch(err){console.error(err)}
  del.forEach(m=>{try{m.delete()}catch(e){}});
- if(best){pts=best.map(p=>[p[0]/sc,p[1]/sc]);draw()}
+ if(best){pts=best.map(p=>[p[0]/sc,p[1]/sc]);draw();if(detScore<.4)toast('四隅に自信がありません。丸い点を書類の四隅に合わせてください')}
  else if(!quiet)alert('書類の四隅を検出できませんでした。手動で調整してください。');
 }
 
